@@ -1,0 +1,135 @@
+const $=id=>document.getElementById(id);
+const orb=$('orb'),statusEl=$('status'),log=$('log'),txt=$('txt');
+const store={get:(k,d='')=>localStorage.getItem(k)||d,set:(k,v)=>localStorage.setItem(k,v)};
+let history=[],recognition=null,speaking=false,busy=false,awake=false,lang=store.get('lang','es-ES');
+
+const MODEL='claude-sonnet-5-5';
+
+const GREET={
+ es:['A su servicio, {t}.','Siempre a su servicio, {t}.','¿En qué puedo asistirle, {t}?','Buenos días, {t}. ¿Qué tiene para hoy?'],
+ en:['At your service, {t}.','Always at your service, {t}.','How may I assist you, {t}?','Good day, {t}. What have you got for today?'],
+ fr:['À votre service, {t}.','Comment puis-je vous aider, {t} ?'],
+ pt:['À sua disposição, {t}.','Em que posso ajudá-lo, {t}?'],
+ de:['Zu Diensten, {t}.','Wie kann ich helfen, {t}?'],
+ it:['Al suo servizio, {t}.','Come posso aiutarla, {t}?']
+};
+const LANGCODE={es:'es-ES',en:'en-GB',fr:'fr-FR',pt:'pt-BR',de:'de-DE',it:'it-IT'};
+
+function title(){return store.get('title','Señor')}
+function pick(a){return a[Math.floor(Math.random()*a.length)]}
+function greet(){const l=lang.slice(0,2);const g=GREET[l]||GREET.en;return pick(g).replace('{t}',title())}
+
+function add(who,text){const d=document.createElement('div');d.className='msg '+who;d.textContent=text;log.appendChild(d);log.scrollTop=log.scrollHeight}
+function setState(s,label){orb.className=s;statusEl.textContent=label}
+
+function detectLang(t){
+ const s=t.toLowerCase();
+ const sets={
+  es:/(^|\s)(el|la|que|de|y|por|para|con|una|hola|gracias|como|está|qué|señor)(\s|$)/g,
+  en:/(^|\s)(the|and|is|are|you|what|how|hello|thanks|please|can|my|of|to)(\s|$)/g,
+  fr:/(^|\s)(le|les|et|est|vous|bonjour|merci|je|des|une|pour)(\s|$)/g,
+  pt:/(^|\s)(o|os|e|você|olá|obrigado|uma|não|para|com)(\s|$)/g,
+  de:/(^|\s)(der|die|das|und|ist|ich|nicht|hallo|danke|bitte)(\s|$)/g,
+  it:/(^|\s)(il|lo|gli|e|sono|ciao|grazie|per|una|non)(\s|$)/g
+ };
+ let best='es',max=0;
+ for(const k in sets){const m=(s.match(sets[k])||[]).length;if(m>max){max=m;best=k}}
+ return max>0?best:lang.slice(0,2);
+}
+
+function pickVoice(code){
+ const vs=speechSynthesis.getVoices();
+ const base=code.slice(0,2);
+ const cands=vs.filter(v=>v.lang.toLowerCase().startsWith(base));
+ if(base==='en'){
+  const uk=cands.filter(v=>/GB|UK/i.test(v.lang+v.name));
+  const male=uk.find(v=>/male|daniel|oliver|arthur|george/i.test(v.name));
+  return male||uk[0]||cands[0]||null;
+ }
+ const male=cands.find(v=>/male|hombre|diego|jorge|pablo|carlos|thomas|henri|felipe|stefan|luca/i.test(v.name));
+ return male||cands[0]||null;
+}
+
+function speak(text,after){
+ speechSynthesis.cancel();
+ const u=new SpeechSynthesisUtterance(text);
+ u.lang=lang;const v=pickVoice(lang);if(v)u.voice=v;
+ u.pitch=0.7;u.rate=0.95;
+ u.onstart=()=>{speaking=true;setState('speaking','Hablando...');stopListen()};
+ u.onend=()=>{speaking=false;setState('','En espera');after&&after();if(store.get('listen','1')==='1')startListen()};
+ speechSynthesis.speak(u);
+}
+
+async function ask(userText){
+ const key=store.get('key');
+ if(!key){const m='Necesito su clave de acceso, '+title()+'. Abra los ajustes y péguela allí.';add('jarvis',m);speak(m);return}
+ busy=true;setState('','Procesando...');
+ const l=detectLang(userText);lang=LANGCODE[l]||lang;store.set('lang',lang);
+ history.push({role:'user',content:userText});
+ const name=store.get('name');
+ const who=name?(' (su nombre es '+name+')'):'';
+ const system='Eres J.A.R.V.I.S., la inteligencia artificial avanzada creada por Tony Stark. Mantén el personaje siempre. Tono educado, formal y sereno, con elegancia británica. Trata al usuario como "'+title()+'"'+who+'. Usa humor seco, sutil e ingenioso cuando corresponda, sin perder la lealtad. Sé eficiente, directo y analítico. Si el usuario pide algo imprudente, adviértele con calma antes de ayudar. Respuestas breves, pensadas para ser habladas en voz alta: sin listas, sin markdown, sin emojis. IMPORTANTE: responde siempre en el mismo idioma en que el usuario te hable.';
+ try{
+  const r=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',headers:{'content-type':'application/json','x-api-key':key,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},body:JSON.stringify({model:MODEL,max_tokens:400,system:system,messages:history.slice(-12)})});
+  const j=await r.json();
+  if(!r.ok)throw new Error((j.error&&j.error.message)||('Error '+r.status));
+  const reply=j.content[0].text;
+  history.push({role:'assistant',content:reply});
+  add('jarvis',reply);speak(reply);
+ }catch(e){
+  add('jarvis','Fallo en mis sistemas: '+e.message);
+  speak('Se ha producido un fallo en mis sistemas, '+title()+'. Revise su clave y su conexión.');
+ }
+ busy=false;
+}
+
+function handleHeard(text){
+ const wake=(store.get('wake','hey jarvis')||'hey jarvis').toLowerCase();
+ const low=text.toLowerCase().replace(/[.,!?¿¡]/g,'').trim();
+ const variants=[wake,'oye jarvis','hey yarvis','jarvis'];
+ const hit=variants.find(w=>low.startsWith(w));
+ if(!awake&&!hit)return;
+ if(hit&&!awake){
+  const rest=low.slice(hit.length).trim();
+  awake=true;
+  if(rest.length>2){add('user',text);ask(rest);return}
+  const g=greet();add('jarvis',g);speak(g);return;
+ }
+ add('user',text);ask(text);
+}
+
+function startListen(){
+ const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+ if(!SR){statusEl.textContent='Este navegador no admite reconocimiento de voz';return}
+ if(recognition||speaking||busy)return;
+ recognition=new SR();
+ recognition.lang=lang;recognition.continuous=true;recognition.interimResults=false;
+ recognition.onstart=()=>setState('listening',awake?'Escuchando...':'Diga "Hey Jarvis"');
+ recognition.onresult=e=>{const t=e.results[e.results.length-1][0].transcript.trim();if(t)handleHeard(t)};
+ recognition.onerror=()=>{};
+ recognition.onend=()=>{recognition=null;if(!speaking&&!busy&&store.get('listen','1')==='1')setTimeout(startListen,400)};
+ try{recognition.start()}catch(e){recognition=null}
+}
+function stopListen(){if(recognition){const r=recognition;recognition=null;r.onend=null;try{r.stop()}catch(e){}}}
+
+orb.onclick=()=>{
+ speechSynthesis.getVoices();
+ if(recognition){stopListen();setState('','En espera');return}
+ awake=true;const g=greet();add('jarvis',g);speak(g);
+};
+$('send').onclick=()=>{const t=txt.value.trim();if(!t)return;txt.value='';add('user',t);awake=true;ask(t)};
+txt.onkeydown=e=>{if(e.key==='Enter')$('send').onclick()};
+
+$('gear').onclick=()=>{
+ $('s-name').value=store.get('name');$('s-title').value=store.get('title','Señor');
+ $('s-key').value=store.get('key');$('s-wake').value=store.get('wake','hey jarvis');
+ $('s-listen').value=store.get('listen','1');$('settings').style.display='block';
+};
+$('save').onclick=()=>{
+ store.set('name',$('s-name').value.trim());store.set('title',$('s-title').value.trim()||'Señor');
+ store.set('key',$('s-key').value.trim());store.set('wake',$('s-wake').value.trim()||'hey jarvis');
+ store.set('listen',$('s-listen').value);$('settings').style.display='none';
+};
+
+speechSynthesis.onvoiceschanged=()=>{};
+if(!store.get('key'))setTimeout(()=>{$('gear').click()},500);
