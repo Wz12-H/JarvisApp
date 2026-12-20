@@ -3,7 +3,8 @@ const orb=$('orb'),statusEl=$('status'),log=$('log'),txt=$('txt');
 const store={get:(k,d='')=>localStorage.getItem(k)||d,set:(k,v)=>localStorage.setItem(k,v)};
 let history=[],recognition=null,speaking=false,busy=false,awake=false,lang=store.get('lang','es-ES');
 
-const MODEL='claude-sonnet-5-5';
+// Modelos de Gemini, en orden de preferencia. Si uno falla, prueba el siguiente.
+const MODELS=['gemini-3.6-flash','gemini-3.5-flash','gemini-2.5-flash'];
 
 const GREET={
  es:['A su servicio, {t}.','Siempre a su servicio, {t}.','¿En qué puedo asistirle, {t}?','Buenos días, {t}. ¿Qué tiene para hoy?'],
@@ -68,15 +69,31 @@ async function ask(userText){
  history.push({role:'user',content:userText});
  const name=store.get('name');
  const who=name?(' (su nombre es '+name+')'):'';
- const system='Eres J.A.R.V.I.S., la inteligencia artificial avanzada creada por Tony Stark. Mantén el personaje siempre. Tono educado, formal y sereno, con elegancia británica. Trata al usuario como "'+title()+'"'+who+'. Usa humor seco, sutil e ingenioso cuando corresponda, sin perder la lealtad. Sé eficiente, directo y analítico. Si el usuario pide algo imprudente, adviértele con calma antes de ayudar. Respuestas breves, pensadas para ser habladas en voz alta: sin listas, sin markdown, sin emojis. IMPORTANTE: responde siempre en el mismo idioma en que el usuario te hable.';
+ const system='Eres J.A.R.V.I.S., la inteligencia artificial avanzada creada por Tony Stark. Mantén el personaje siempre. Tono educado, formal y sereno, con elegancia británica. Trata al usuario como "'+title()+'"'+who+'. Usa humor seco, sutil e ingenioso cuando corresponda, sin perder la lealtad. Sé eficiente, directo y analítico. Si el usuario pide algo imprudente, adviértele con calma antes de ayudar. Respuestas breves, de dos o tres frases como máximo, pensadas para ser habladas en voz alta: sin listas, sin markdown, sin emojis. IMPORTANTE: responde siempre en el mismo idioma en que el usuario te hable.';
  try{
-  const r=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',headers:{'content-type':'application/json','x-api-key':key,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},body:JSON.stringify({model:MODEL,max_tokens:400,system:system,messages:history.slice(-12)})});
-  const j=await r.json();
-  if(!r.ok)throw new Error((j.error&&j.error.message)||('Error '+r.status));
-  const reply=j.content[0].text;
+  const contents=history.slice(-11).map(h=>({role:h.role==='assistant'?'model':'user',parts:[{text:h.content}]}));
+  let reply='',lastErr='';
+  for(const m of MODELS){
+   const r=await fetch('https://generativelanguage.googleapis.com/v1beta/models/'+m+':generateContent',{
+    method:'POST',
+    headers:{'content-type':'application/json','x-goog-api-key':key},
+    body:JSON.stringify({systemInstruction:{parts:[{text:system}]},contents:contents,generationConfig:{maxOutputTokens:1024}})
+   });
+   const j=await r.json().catch(()=>({}));
+   if(r.ok){
+    const parts=(j.candidates&&j.candidates[0]&&j.candidates[0].content&&j.candidates[0].content.parts)||[];
+    reply=parts.map(p=>p.text||'').join('').trim();
+    if(reply)break;
+    lastErr='Respuesta vacía';continue;
+   }
+   lastErr=(j.error&&j.error.message)||('Error '+r.status);
+   if(![404,429,503].includes(r.status))break;
+  }
+  if(!reply)throw new Error(lastErr||'Sin respuesta');
   history.push({role:'assistant',content:reply});
   add('jarvis',reply);speak(reply);
  }catch(e){
+  history.pop();
   add('jarvis','Fallo en mis sistemas: '+e.message);
   speak('Se ha producido un fallo en mis sistemas, '+title()+'. Revise su clave y su conexión.');
  }
@@ -86,7 +103,7 @@ async function ask(userText){
 function handleHeard(text){
  const wake=(store.get('wake','hey jarvis')||'hey jarvis').toLowerCase();
  const low=text.toLowerCase().replace(/[.,!?¿¡]/g,'').trim();
- const variants=[wake,'oye jarvis','hey yarvis','jarvis'];
+ const variants=[wake,'oye jarvis','hey yarvis','he lloviz','jarvis'];
  const hit=variants.find(w=>low.startsWith(w));
  if(!awake&&!hit)return;
  if(hit&&!awake){
@@ -119,6 +136,13 @@ orb.onclick=()=>{
 };
 $('send').onclick=()=>{const t=txt.value.trim();if(!t)return;txt.value='';add('user',t);awake=true;ask(t)};
 txt.onkeydown=e=>{if(e.key==='Enter')$('send').onclick()};
+
+(function(){
+ const k=$('s-key');
+ k.previousElementSibling.textContent='Clave de Gemini (API key)';
+ k.placeholder='AIza...';
+ k.nextElementSibling.textContent='Se guarda solo en este móvil. Créela gratis en aistudio.google.com';
+})();
 
 $('gear').onclick=()=>{
  $('s-name').value=store.get('name');$('s-title').value=store.get('title','Señor');
