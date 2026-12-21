@@ -3,7 +3,7 @@ const orb=$('orb'),statusEl=$('status'),log=$('log'),txt=$('txt'),mic=$('mic');
 const store={get:(k,d='')=>localStorage.getItem(k)||d,set:(k,v)=>localStorage.setItem(k,v)};
 let history=[],recognition=null,speaking=false,busy=false,awake=false,paused=false,lang=store.get('lang','es-ES');
 const sphere=$('sphere'),LONG=260;
-let viaVoice=false,longMode=false,speakToken=0,speakStop=null;
+let viaVoice=false,textOnly=false,longMode=false,speakToken=0,speakStop=null;
 
 // Modelos de Gemini, en orden de preferencia. Si uno falla, prueba el siguiente.
 const MODELS=['gemini-3.6-flash','gemini-3.5-flash','gemini-2.5-flash'];
@@ -97,7 +97,7 @@ function speak(text,after){
 
 async function ask(userText){
  const key=store.get('key');
- if(!key){const m='Necesito su clave de acceso, '+title()+'. Abra los ajustes y péguela allí.';add('jarvis',m);speak(m);return}
+ if(!key){const m='Necesito su clave de acceso, '+title()+'. Abra los ajustes y péguela allí.';add('jarvis',m);if(!textOnly)speak(m);return}
  busy=true;setState('','Procesando...');
  const l=detectLang(userText);lang=LANGCODE[l]||lang;store.set('lang',lang);
  history.push({role:'user',content:userText});
@@ -127,11 +127,11 @@ async function ask(userText){
   reply=reply.replace(/\*+|#+ ?|`/g,'');
   history.push({role:'assistant',content:reply});
   longMode=viaVoice&&reply.length>LONG;
-  add('jarvis',reply);speak(reply);sphereState();
+  add('jarvis',reply);if(!textOnly)speak(reply);sphereState();
  }catch(e){
   history.pop();
   add('jarvis','Fallo en mis sistemas: '+e.message);
-  speak('Se ha producido un fallo en mis sistemas, '+title()+'. Revise su clave y su conexión.');
+  if(!textOnly)speak('Se ha producido un fallo en mis sistemas, '+title()+'. Revise su clave y su conexión.');
  }
  busy=false;
 }
@@ -142,7 +142,7 @@ function handleHeard(text){
  const variants=[wake,'oye jarvis','hey yarvis','he lloviz','jarvis'];
  const hit=variants.find(w=>low.startsWith(w));
  if(!awake&&!hit)return;
- viaVoice=true;
+ viaVoice=true;textOnly=false;
  if(hit&&!awake){
   const rest=low.slice(hit.length).trim();
   awake=true;
@@ -169,18 +169,19 @@ function stopListen(){if(recognition){const r=recognition;recognition=null;r.one
 orb.onclick=()=>{
  speechSynthesis.getVoices();
  if(recognition){paused=true;stopListen();setState('','En espera');return}
- paused=false;viaVoice=true;awake=true;const g=greet();add('jarvis',g);speak(g);
+ paused=false;viaVoice=true;textOnly=false;awake=true;const g=greet();add('jarvis',g);speak(g);
 };
 mic.onclick=()=>{
  speechSynthesis.getVoices();
  if(recognition){paused=true;awake=false;stopListen();setState('','En espera');return}
- paused=false;viaVoice=true;awake=true;startListen();
+ paused=false;viaVoice=true;textOnly=false;awake=true;startListen();
 };
 sphere.onclick=()=>{
  if(speaking&&speakStop){speakStop()}else{longMode=false;sphereState()}
 };
-$('send').onclick=()=>{const t=txt.value.trim();if(!t)return;txt.value='';viaVoice=false;longMode=false;sphereState();add('user',t);awake=true;ask(t)};
+$('send').onclick=()=>{const t=txt.value.trim();if(!t)return;txt.value='';viaVoice=false;textOnly=true;longMode=false;paused=true;if(speakStop)speakStop();stopListen();setState('','Modo escritura');add('user',t);awake=true;ask(t)};
 txt.onkeydown=e=>{if(e.key==='Enter')$('send').onclick()};
+txt.onfocus=()=>{paused=true;viaVoice=false;longMode=false;if(speakStop)speakStop();stopListen();setState('','Modo escritura. Micrófono apagado.')};
 
 (function(){
  const k=$('s-key');
