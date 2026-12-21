@@ -1,7 +1,7 @@
 const $=id=>document.getElementById(id);
-const orb=$('orb'),statusEl=$('status'),log=$('log'),txt=$('txt');
+const orb=$('orb'),statusEl=$('status'),log=$('log'),txt=$('txt'),mic=$('mic');
 const store={get:(k,d='')=>localStorage.getItem(k)||d,set:(k,v)=>localStorage.setItem(k,v)};
-let history=[],recognition=null,speaking=false,busy=false,awake=false,lang=store.get('lang','es-ES');
+let history=[],recognition=null,speaking=false,busy=false,awake=false,paused=false,lang=store.get('lang','es-ES');
 
 // Modelos de Gemini, en orden de preferencia. Si uno falla, prueba el siguiente.
 const MODELS=['gemini-3.6-flash','gemini-3.5-flash','gemini-2.5-flash'];
@@ -21,7 +21,7 @@ function pick(a){return a[Math.floor(Math.random()*a.length)]}
 function greet(){const l=lang.slice(0,2);const g=GREET[l]||GREET.en;return pick(g).replace('{t}',title())}
 
 function add(who,text){const d=document.createElement('div');d.className='msg '+who;d.textContent=text;log.appendChild(d);log.scrollTop=log.scrollHeight}
-function setState(s,label){orb.className=s;statusEl.textContent=label}
+function setState(s,label){orb.className=s;statusEl.textContent=label;mic.classList.toggle('on',s==='listening')}
 
 function detectLang(t){
  const s=t.toLowerCase();
@@ -57,7 +57,7 @@ function speak(text,after){
  u.lang=lang;const v=pickVoice(lang);if(v)u.voice=v;
  u.pitch=0.7;u.rate=0.95;
  u.onstart=()=>{speaking=true;setState('speaking','Hablando...');stopListen()};
- u.onend=()=>{speaking=false;setState('','En espera');after&&after();if(store.get('listen','1')==='1')startListen()};
+ u.onend=()=>{speaking=false;setState('','En espera');after&&after();if(!paused&&store.get('listen','1')==='1')startListen()};
  speechSynthesis.speak(u);
 }
 
@@ -124,15 +124,20 @@ function startListen(){
  recognition.onstart=()=>setState('listening',awake?'Escuchando...':'Diga "Hey Jarvis"');
  recognition.onresult=e=>{const t=e.results[e.results.length-1][0].transcript.trim();if(t)handleHeard(t)};
  recognition.onerror=()=>{};
- recognition.onend=()=>{recognition=null;if(!speaking&&!busy&&store.get('listen','1')==='1')setTimeout(startListen,400)};
+ recognition.onend=()=>{recognition=null;if(!speaking&&!busy&&!paused&&store.get('listen','1')==='1')setTimeout(startListen,400)};
  try{recognition.start()}catch(e){recognition=null}
 }
 function stopListen(){if(recognition){const r=recognition;recognition=null;r.onend=null;try{r.stop()}catch(e){}}}
 
 orb.onclick=()=>{
  speechSynthesis.getVoices();
- if(recognition){stopListen();setState('','En espera');return}
- awake=true;const g=greet();add('jarvis',g);speak(g);
+ if(recognition){paused=true;stopListen();setState('','En espera');return}
+ paused=false;awake=true;const g=greet();add('jarvis',g);speak(g);
+};
+mic.onclick=()=>{
+ speechSynthesis.getVoices();
+ if(recognition){paused=true;awake=false;stopListen();setState('','En espera');return}
+ paused=false;awake=true;startListen();
 };
 $('send').onclick=()=>{const t=txt.value.trim();if(!t)return;txt.value='';add('user',t);awake=true;ask(t)};
 txt.onkeydown=e=>{if(e.key==='Enter')$('send').onclick()};
