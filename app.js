@@ -22,7 +22,14 @@ function title(){return store.get('title','Señor')}
 function pick(a){return a[Math.floor(Math.random()*a.length)]}
 function greet(){const l=lang.slice(0,2);const g=GREET[l]||GREET.en;return pick(g).replace('{t}',title())}
 
+function showTyping(){
+ if($('typing'))return;
+ const d=document.createElement('div');d.id='typing';d.className='ty';d.innerHTML='<b></b><b></b><b></b>';
+ log.appendChild(d);log.scrollTop=log.scrollHeight;
+}
+function hideTyping(){const t=$('typing');if(t)t.remove()}
 function add(who,text){
+ if(who==='jarvis')hideTyping();
  const d=document.createElement('div');d.className='msg '+who;d.textContent=text;log.appendChild(d);
  if(who==='jarvis'&&text.length>LONG)d.scrollIntoView({block:'start',behavior:'smooth'});else log.scrollTop=log.scrollHeight;
 }
@@ -98,7 +105,7 @@ function speak(text,after){
 async function ask(userText){
  const key=store.get('key');
  if(!key){const m='Necesito su clave de acceso, '+title()+'. Abra los ajustes y péguela allí.';add('jarvis',m);if(!textOnly)speak(m);return}
- busy=true;setState('','Procesando...');
+ busy=true;setState('','Procesando...');showTyping();
  const l=detectLang(userText);lang=LANGCODE[l]||lang;store.set('lang',lang);
  history.push({role:'user',content:userText});
  const name=store.get('name');
@@ -136,7 +143,7 @@ async function ask(userText){
   add('jarvis','Fallo en mis sistemas: '+e.message);
   if(!textOnly)speak('Se ha producido un fallo en mis sistemas, '+title()+'. Revise su clave y su conexión.');
  }
- busy=false;
+ hideTyping();busy=false;
 }
 
 function handleHeard(text){

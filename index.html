@@ -44,7 +44,17 @@ button{background:#0d47a1;color:#e1f5fe;border:none;padding:0 16px;border-radius
 #sphere .bd::before{content:"";position:absolute;left:14%;right:14%;bottom:5%;height:36%;border-radius:50%;background:radial-gradient(ellipse,rgba(225,243,255,.95),rgba(150,205,255,0) 72%);filter:blur(3px);animation:swirl 3.6s ease-in-out infinite}
 #sphere.speak .bd{animation:talk .7s ease-in-out infinite}
 #sphere.listen .bd{--g:rgba(105,240,174,.55);animation:talk 1.5s ease-in-out infinite}
-#gear{position:absolute;top:10px;right:14px;background:none;font-size:20px;color:#4fc3f7;padding:6px}
+#bgfx{position:fixed;inset:0;width:100%;height:100%;z-index:0;pointer-events:none;-webkit-mask-image:radial-gradient(circle at 50% 36%,#000 18%,transparent 88%);mask-image:radial-gradient(circle at 50% 36%,#000 18%,transparent 88%)}
+header,#orb-wrap,#status,#log,#bar{position:relative;z-index:1}
+.cn{position:fixed;width:14px;height:14px;z-index:0;pointer-events:none;border:0 solid rgba(79,227,232,.5)}
+.cn.l{top:8px;left:8px;border-width:1.5px 0 0 1.5px}
+.cn.r{top:8px;right:8px;border-width:1.5px 1.5px 0 0}
+.ty{display:flex;gap:5px;align-items:center;width:fit-content;margin:8px 0;padding:11px 14px;background:#06223a;border:1px solid #1565c0;border-radius:14px 14px 14px 3px}
+.ty b{width:7px;height:7px;border-radius:50%;background:#9fc9d6;animation:dt 1.2s ease-in-out infinite}
+.ty b:nth-child(2){animation-delay:.15s}
+.ty b:nth-child(3){animation-delay:.3s}
+@keyframes dt{0%,60%,100%{transform:translateY(0) scale(.8);opacity:.6}30%{transform:translateY(-4px) scale(1.15);opacity:1}}
+#gear{position:absolute;z-index:2;top:10px;right:14px;background:none;font-size:20px;color:#4fc3f7;padding:6px}
 #settings{display:none;position:absolute;inset:0;background:#020b14f2;padding:24px;overflow-y:auto;z-index:10}
 #settings h2{margin-bottom:14px;letter-spacing:3px;font-size:16px}
 #settings label{display:block;margin:14px 0 4px;font-size:13px;color:#4fc3f7}
@@ -53,6 +63,8 @@ button{background:#0d47a1;color:#e1f5fe;border:none;padding:0 16px;border-radius
 </style>
 </head>
 <body>
+<svg id="bgfx" viewBox="0 0 360 780" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><defs><pattern id="hx" width="56" height="100" patternUnits="userSpaceOnUse"><path d="M28 66L0 50L0 16L28 0L56 16L56 50L28 66L28 100" fill="none" stroke="#4fe3e8" stroke-opacity=".16" stroke-width="1"/><path d="M28 0L28 34L0 50L0 84L28 100L56 84L56 50L28 34" fill="none" stroke="#4fe3e8" stroke-opacity=".16" stroke-width="1"/></pattern></defs><rect width="360" height="780" fill="url(#hx)"/><g fill="none" stroke="#4fe3e8" stroke-opacity=".38" stroke-width="1"><path d="M0 190H40L58 208H110"/><path d="M360 300H320L302 282H250"/><path d="M0 450H30L46 466H88"/><path d="M360 560H330L314 544H270"/><path d="M0 650H34L52 668H96"/></g><g fill="#4fe3e8" fill-opacity=".5"><circle cx="110" cy="208" r="2.5"/><circle cx="250" cy="282" r="2.5"/><circle cx="88" cy="466" r="2.5"/><circle cx="270" cy="544" r="2.5"/><circle cx="96" cy="668" r="2.5"/></g></svg>
+<i class="cn l"></i><i class="cn r"></i>
 <header>J.A.R.V.I.S.</header>
 <button id="gear">⚙</button>
 <div id="orb-wrap"><div id="orb">TOCAR</div></div>
