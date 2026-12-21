@@ -6,7 +6,7 @@ const sphere=$('sphere'),LONG=260;
 let viaVoice=false,textOnly=false,longMode=false,speakToken=0,speakStop=null;
 
 // Modelos de Gemini, en orden de preferencia. Si uno falla, prueba el siguiente.
-const MODELS=['gemini-3.6-flash','gemini-3.5-flash','gemini-2.5-flash'];
+const MODELS=['gemini-3.5-flash-lite','gemini-3.1-flash-lite','gemini-3.6-flash','gemini-3.8-flash','gemini-3.5-flash'];
 
 const GREET={
  es:['A su servicio, {t}.','Siempre a su servicio, {t}.','¿En qué puedo asistirle, {t}?','Buenos días, {t}. ¿Qué tiene para hoy?'],
@@ -106,8 +106,9 @@ async function ask(userText){
  const system='Eres J.A.R.V.I.S., la inteligencia artificial avanzada creada por Tony Stark. Mantén el personaje siempre. Tono educado, formal y sereno, con elegancia británica. Trata al usuario como "'+title()+'"'+who+'. Usa humor seco, sutil e ingenioso cuando corresponda, sin perder la lealtad. Sé eficiente, directo y analítico. Si el usuario pide algo imprudente, adviértele con calma antes de ayudar. Por defecto responde breve, de dos o tres frases, pensadas para ser habladas en voz alta. Si el usuario pide información extensa (una explicación, un resumen, una historia, pasos o una lista), da la respuesta completa y detallada, en párrafos cortos separados por una línea en blanco. Nunca uses markdown, asteriscos, viñetas ni emojis. IMPORTANTE: responde siempre en el mismo idioma en que el usuario te hable.';
  try{
   const contents=history.slice(-11).map(h=>({role:h.role==='assistant'?'model':'user',parts:[{text:h.content}]}));
-  let reply='',lastErr='';
-  for(const m of MODELS){
+  let reply='',lastErr='',quota=false;
+  const order=[store.get('model')].filter(Boolean).concat(MODELS).filter((x,i,arr)=>arr.indexOf(x)===i);
+  for(const m of order){
    const r=await fetch('https://generativelanguage.googleapis.com/v1beta/models/'+m+':generateContent',{
     method:'POST',
     headers:{'content-type':'application/json','x-goog-api-key':key},
@@ -117,13 +118,15 @@ async function ask(userText){
    if(r.ok){
     const parts=(j.candidates&&j.candidates[0]&&j.candidates[0].content&&j.candidates[0].content.parts)||[];
     reply=parts.map(p=>p.text||'').join('').trim();
-    if(reply)break;
+    if(reply){store.set('model',m);break}
     lastErr='Respuesta vacía';continue;
    }
    lastErr=(j.error&&j.error.message)||('Error '+r.status);
-   if(![404,429,503].includes(r.status))break;
+   if(r.status===429)quota=true;
+   if(r.status===404&&m===store.get('model'))store.set('model','');
+   if(![403,404,429,503].includes(r.status))break;
   }
-  if(!reply)throw new Error(lastErr||'Sin respuesta');
+  if(!reply)throw new Error(quota?'Límite gratuito alcanzado por ahora. Espere un minuto e inténtelo de nuevo.':(lastErr||'Sin respuesta'));
   reply=reply.replace(/\*+|#+ ?|`/g,'');
   history.push({role:'assistant',content:reply});
   longMode=viaVoice&&reply.length>LONG;
