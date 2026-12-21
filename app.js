@@ -2,6 +2,8 @@ const $=id=>document.getElementById(id);
 const orb=$('orb'),statusEl=$('status'),log=$('log'),txt=$('txt'),mic=$('mic');
 const store={get:(k,d='')=>localStorage.getItem(k)||d,set:(k,v)=>localStorage.setItem(k,v)};
 let history=[],recognition=null,speaking=false,busy=false,awake=false,paused=false,lang=store.get('lang','es-ES');
+const sphere=$('sphere'),LONG=260;
+let viaVoice=false,longMode=false,speakToken=0,speakStop=null;
 
 // Modelos de Gemini, en orden de preferencia. Si uno falla, prueba el siguiente.
 const MODELS=['gemini-3.6-flash','gemini-3.5-flash','gemini-2.5-flash'];
@@ -20,8 +22,18 @@ function title(){return store.get('title','Señor')}
 function pick(a){return a[Math.floor(Math.random()*a.length)]}
 function greet(){const l=lang.slice(0,2);const g=GREET[l]||GREET.en;return pick(g).replace('{t}',title())}
 
-function add(who,text){const d=document.createElement('div');d.className='msg '+who;d.textContent=text;log.appendChild(d);log.scrollTop=log.scrollHeight}
-function setState(s,label){orb.className=s;statusEl.textContent=label;mic.classList.toggle('on',s==='listening')}
+function add(who,text){
+ const d=document.createElement('div');d.className='msg '+who;d.textContent=text;log.appendChild(d);
+ if(who==='jarvis'&&text.length>LONG)d.scrollIntoView({block:'start',behavior:'smooth'});else log.scrollTop=log.scrollHeight;
+}
+function sphereState(){
+ const on=longMode&&viaVoice&&!paused;
+ sphere.classList.toggle('on',on);
+ sphere.classList.toggle('speak',on&&speaking);
+ sphere.classList.toggle('listen',on&&!speaking&&!!recognition);
+ log.classList.toggle('pad',on);
+}
+function setState(s,label){orb.className=s;statusEl.textContent=label;mic.classList.toggle('on',s==='listening');sphereState()}
 
 function detectLang(t){
  const s=t.toLowerCase();
@@ -53,12 +65,34 @@ function pickVoice(code){
 
 function speak(text,after){
  speechSynthesis.cancel();
- const u=new SpeechSynthesisUtterance(text);
- u.lang=lang;const v=pickVoice(lang);if(v)u.voice=v;
- u.pitch=0.7;u.rate=0.95;
- u.onstart=()=>{speaking=true;setState('speaking','Hablando...');stopListen()};
- u.onend=()=>{speaking=false;setState('','En espera');after&&after();if(!paused&&store.get('listen','1')==='1')startListen()};
- speechSynthesis.speak(u);
+ const my=++speakToken;
+ const clean=text.replace(/[*#_`>~]/g,' ').replace(/\s+/g,' ').trim();
+ const parts=clean.match(/[^.!?¡¿]+[.!?]*\s*/g)||[clean];
+ const chunks=[];let cur='';
+ for(const p of parts){if(cur&&(cur+p).length>200){chunks.push(cur);cur=p}else cur+=p}
+ if(cur)chunks.push(cur);
+ const v=pickVoice(lang);
+ let i=0,done=false;
+ const finish=()=>{
+  if(done)return;done=true;speaking=false;speakStop=null;
+  setState('','En espera');after&&after();
+  if(!paused&&store.get('listen','1')==='1')startListen();
+ };
+ speakStop=()=>{
+  if(done)return;done=true;speakToken++;speechSynthesis.cancel();speaking=false;speakStop=null;
+  setState('','En espera');
+  if(!paused&&store.get('listen','1')==='1')startListen();
+ };
+ const next=()=>{
+  if(done||my!==speakToken)return;
+  if(i>=chunks.length){finish();return}
+  const u=new SpeechSynthesisUtterance(chunks[i++]);
+  u.lang=lang;if(v)u.voice=v;u.pitch=0.7;u.rate=0.95;
+  if(i===1)u.onstart=()=>{speaking=true;setState('speaking','Hablando...');stopListen()};
+  u.onend=next;u.onerror=next;
+  speechSynthesis.speak(u);
+ };
+ next();
 }
 
 async function ask(userText){
@@ -69,7 +103,7 @@ async function ask(userText){
  history.push({role:'user',content:userText});
  const name=store.get('name');
  const who=name?(' (su nombre es '+name+')'):'';
- const system='Eres J.A.R.V.I.S., la inteligencia artificial avanzada creada por Tony Stark. Mantén el personaje siempre. Tono educado, formal y sereno, con elegancia británica. Trata al usuario como "'+title()+'"'+who+'. Usa humor seco, sutil e ingenioso cuando corresponda, sin perder la lealtad. Sé eficiente, directo y analítico. Si el usuario pide algo imprudente, adviértele con calma antes de ayudar. Respuestas breves, de dos o tres frases como máximo, pensadas para ser habladas en voz alta: sin listas, sin markdown, sin emojis. IMPORTANTE: responde siempre en el mismo idioma en que el usuario te hable.';
+ const system='Eres J.A.R.V.I.S., la inteligencia artificial avanzada creada por Tony Stark. Mantén el personaje siempre. Tono educado, formal y sereno, con elegancia británica. Trata al usuario como "'+title()+'"'+who+'. Usa humor seco, sutil e ingenioso cuando corresponda, sin perder la lealtad. Sé eficiente, directo y analítico. Si el usuario pide algo imprudente, adviértele con calma antes de ayudar. Por defecto responde breve, de dos o tres frases, pensadas para ser habladas en voz alta. Si el usuario pide información extensa (una explicación, un resumen, una historia, pasos o una lista), da la respuesta completa y detallada, en párrafos cortos separados por una línea en blanco. Nunca uses markdown, asteriscos, viñetas ni emojis. IMPORTANTE: responde siempre en el mismo idioma en que el usuario te hable.';
  try{
   const contents=history.slice(-11).map(h=>({role:h.role==='assistant'?'model':'user',parts:[{text:h.content}]}));
   let reply='',lastErr='';
@@ -77,7 +111,7 @@ async function ask(userText){
    const r=await fetch('https://generativelanguage.googleapis.com/v1beta/models/'+m+':generateContent',{
     method:'POST',
     headers:{'content-type':'application/json','x-goog-api-key':key},
-    body:JSON.stringify({systemInstruction:{parts:[{text:system}]},contents:contents,generationConfig:{maxOutputTokens:1024}})
+    body:JSON.stringify({systemInstruction:{parts:[{text:system}]},contents:contents,generationConfig:{maxOutputTokens:2048}})
    });
    const j=await r.json().catch(()=>({}));
    if(r.ok){
@@ -90,8 +124,10 @@ async function ask(userText){
    if(![404,429,503].includes(r.status))break;
   }
   if(!reply)throw new Error(lastErr||'Sin respuesta');
+  reply=reply.replace(/\*+|#+ ?|`/g,'');
   history.push({role:'assistant',content:reply});
-  add('jarvis',reply);speak(reply);
+  longMode=viaVoice&&reply.length>LONG;
+  add('jarvis',reply);speak(reply);sphereState();
  }catch(e){
   history.pop();
   add('jarvis','Fallo en mis sistemas: '+e.message);
@@ -106,6 +142,7 @@ function handleHeard(text){
  const variants=[wake,'oye jarvis','hey yarvis','he lloviz','jarvis'];
  const hit=variants.find(w=>low.startsWith(w));
  if(!awake&&!hit)return;
+ viaVoice=true;
  if(hit&&!awake){
   const rest=low.slice(hit.length).trim();
   awake=true;
@@ -132,14 +169,17 @@ function stopListen(){if(recognition){const r=recognition;recognition=null;r.one
 orb.onclick=()=>{
  speechSynthesis.getVoices();
  if(recognition){paused=true;stopListen();setState('','En espera');return}
- paused=false;awake=true;const g=greet();add('jarvis',g);speak(g);
+ paused=false;viaVoice=true;awake=true;const g=greet();add('jarvis',g);speak(g);
 };
 mic.onclick=()=>{
  speechSynthesis.getVoices();
  if(recognition){paused=true;awake=false;stopListen();setState('','En espera');return}
- paused=false;awake=true;startListen();
+ paused=false;viaVoice=true;awake=true;startListen();
 };
-$('send').onclick=()=>{const t=txt.value.trim();if(!t)return;txt.value='';add('user',t);awake=true;ask(t)};
+sphere.onclick=()=>{
+ if(speaking&&speakStop){speakStop()}else{longMode=false;sphereState()}
+};
+$('send').onclick=()=>{const t=txt.value.trim();if(!t)return;txt.value='';viaVoice=false;longMode=false;sphereState();add('user',t);awake=true;ask(t)};
 txt.onkeydown=e=>{if(e.key==='Enter')$('send').onclick()};
 
 (function(){
