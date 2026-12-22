@@ -80,6 +80,10 @@ body.pl #log{padding-bottom:150px}
 #panel p{font-size:13px;color:#4fc3f7aa}
 #panel .row{display:flex;gap:10px;align-items:center;justify-content:space-between;background:#06223a;border:1px solid #1565c0;border-radius:10px;padding:8px 12px;margin:6px 0;font-size:14px;color:#cfefff}
 #panel .row button{background:none;color:#ff8a80;padding:4px 8px}
+.gen img{display:block;max-width:100%;border-radius:10px;margin-bottom:8px}
+.gen .ld{display:flex;align-items:center;gap:10px;color:#9fc9d6;font-size:13px}
+.btnrow{display:flex;gap:8px;flex-wrap:wrap;margin-top:4px}
+.msg iframe{display:block;width:100%;height:56px;border:0;border-radius:8px;margin-top:8px}
 .sec{background:#06223a;border:1px solid #1565c0;color:#9fe3ff}
 </style>
 </head>
@@ -93,7 +97,7 @@ body.pl #log{padding-bottom:150px}
 <div id="orb-wrap"><div id="orb">TOCAR</div></div>
 <div id="status">Sistemas en espera</div>
 <div id="log"></div>
-<div id="tools"><button class="chip" id="camb">📷 Mira esto</button><button class="chip" id="musb">🎵 Archivos</button></div>
+<div id="tools"><button class="chip" id="camb">📷 Mira esto</button><button class="chip" id="galb">🖼 Galería</button><button class="chip" id="musb">🎵 Archivos</button></div>
 <div id="bar"><input id="txt" placeholder="Escriba aquí, Señor..." autocomplete="off"><div id="btns"><button id="mic" aria-label="Hablar"><svg viewBox="0 0 24 24"><path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11h-2z"/></svg></button><button id="send">Enviar</button></div></div>
 
 <div id="player"><video id="pm" playsinline></video><div id="pt"></div><div id="pc"><button id="pp" aria-label="Anterior">⏮</button><button id="pl" aria-label="Pausa">⏯</button><button id="pn" aria-label="Siguiente">⏭</button><button id="px" aria-label="Cerrar">✕</button></div></div>
@@ -101,6 +105,7 @@ body.pl #log{padding-bottom:150px}
 <div id="sphere" aria-label="Jarvis"><div class="fl"><div class="bd"></div></div></div>
 
 <input type="file" id="cam" accept="image/*" capture="environment" hidden>
+<input type="file" id="gal" accept="image/*" hidden>
 <input type="file" id="fil" accept="audio/*,video/*" multiple hidden>
 
 <div id="panel">
