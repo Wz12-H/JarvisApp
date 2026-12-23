@@ -10,11 +10,15 @@ if(history.length%2)history.pop();
 if(!Array.isArray(notes))notes=[];
 if(!Array.isArray(facts))facts=[];
 if(!Array.isArray(timers))timers=[];
+let lists=J('lists',{compras:[],tareas:[]}),contacts=J('contacts',{});
+if(!lists||!Array.isArray(lists.compras))lists={compras:[],tareas:[]};
+if(!Array.isArray(lists.tareas))lists.tareas=[];
+if(!contacts||typeof contacts!=='object'||Array.isArray(contacts))contacts={};
 
 let recognition=null,speaking=false,busy=false,awake=false,paused=false,lang=store.get('lang','es-ES');
 const LONG=260;
 let viaVoice=false,textOnly=false,longMode=false,speakToken=0,speakStop=null;
-let plist=[],pidx=0,pvol=1,pendingExtras=[];
+let plist=[],pidx=0,pvol=1,pendingExtras=[],photoIntent=null;
 
 // Modelos de Gemini, en orden de preferencia. Si uno falla, prueba el siguiente.
 const MODELS=['gemini-3.5-flash-lite','gemini-3.1-flash-lite','gemini-3.6-flash','gemini-3.8-flash','gemini-3.5-flash'];
@@ -49,9 +53,19 @@ function showTyping(){
  log.appendChild(d);log.scrollTop=log.scrollHeight;
 }
 function hideTyping(){const t=$('typing');if(t)t.remove()}
+function hlText(el,t){
+ const re=/(\d+(?:[:.,]\d+)*(?:\s?(?:%|°C|°|km\/h|km|min|h|\$|€)(?![A-Za-zÀ-ÿ]))?)/g;
+ let last=0,m;
+ while((m=re.exec(t))){
+  if(m.index>last)el.appendChild(document.createTextNode(t.slice(last,m.index)));
+  const s=document.createElement('span');s.className='hl';s.textContent=m[0];el.appendChild(s);
+  last=m.index+m[0].length;
+ }
+ if(last<t.length)el.appendChild(document.createTextNode(t.slice(last)));
+}
 function add(who,text){
  if(who==='jarvis')hideTyping();
- const d=document.createElement('div');d.className='msg '+who;d.textContent=text;log.appendChild(d);
+ const d=document.createElement('div');d.className='msg '+who;if(who==='jarvis')hlText(d,text);else d.textContent=text;log.appendChild(d);
  if(who==='jarvis'&&text.length>LONG)d.scrollIntoView({block:'start',behavior:'smooth'});else log.scrollTop=log.scrollHeight;
 }
 function addAction(text,label,onTap,href){
@@ -69,7 +83,7 @@ function sphereState(){
  sphere.classList.toggle('listen',on&&!speaking&&!!recognition);
  log.classList.toggle('pad',on);
 }
-function setState(s,label){orb.className=s;statusEl.textContent=label;mic.classList.toggle('on',s==='listening');sphereState()}
+function setState(s,label){orb.className=s;document.body.dataset.s=s;statusEl.textContent=label;mic.classList.toggle('on',s==='listening');sphereState()}
 
 function detectLang(t){
  const s=t.toLowerCase();
@@ -103,7 +117,7 @@ function pickVoice(code){
 
 function duck(on){if(pm.src)pm.volume=on?pvol*0.25:pvol}
 
-function speak(text,after){
+function speak(text,after,vl){
  speechSynthesis.cancel();
  const my=++speakToken;
  const clean=text.replace(/[*#_`>~]/g,' ').replace(/\s+/g,' ').trim();
@@ -111,7 +125,8 @@ function speak(text,after){
  const chunks=[];let cur='';
  for(const p of parts){if(cur&&(cur+p).length>200){chunks.push(cur);cur=p}else cur+=p}
  if(cur)chunks.push(cur);
- const v=pickVoice(lang);
+ const vlang=vl||lang;
+ const v=pickVoice(vlang);
  const pitch=parseFloat(store.get('pitch','0.7')),rate=parseFloat(store.get('rate','0.95'));
  let i=0,done=false;
  const finish=()=>{
@@ -128,7 +143,7 @@ function speak(text,after){
   if(done||my!==speakToken)return;
   if(i>=chunks.length){finish();return}
   const u=new SpeechSynthesisUtterance(chunks[i++]);
-  u.lang=lang;if(v)u.voice=v;u.pitch=pitch;u.rate=rate;
+  u.lang=vlang;if(v)u.voice=v;u.pitch=pitch;u.rate=rate;
   if(i===1)u.onstart=()=>{speaking=true;duck(true);setState('speaking','Hablando...');stopListen()};
   u.onend=next;u.onerror=next;
   speechSynthesis.speak(u);
@@ -153,6 +168,19 @@ const TOOLS=[
  {name:'generate_image',description:'Genera una imagen a partir de una descripción y la muestra en el chat. Escribe la descripción en inglés, detallada y con estilo. No generes personas reales identificables ni contenido sexual o violento.',parameters:{type:'object',properties:{prompt:{type:'string',description:'Descripción de la imagen en inglés'},aspect:{type:'string',enum:['square','landscape','portrait']}},required:['prompt']}},
  {name:'find_products',description:'Busca en la web opciones reales para comprar un producto, baratas y de buena calidad, con precios aproximados.',parameters:{type:'object',properties:{item:{type:'string',description:'Qué quiere comprar'},budget:{type:'string',description:'Presupuesto máximo, opcional'},country:{type:'string',description:'País o ciudad, si el usuario lo dijo'}},required:['item']}},
  {name:'search_web',description:'Busca información actual en la web: noticias, datos recientes, precios, resultados.',parameters:{type:'object',properties:{query:{type:'string'}},required:['query']}},
+ {name:'system_diagnostic',description:'Muestra un panel con el estado de los sistemas del dispositivo y de Jarvis (batería, conexión, memoria, permisos) y devuelve los datos.'},
+ {name:'photo_assist',description:'Muestra botones para que el usuario tome o elija una foto que Jarvis traducirá (texto de carteles, menús, etiquetas) o identificará (plantas, animales, productos, objetos, lugares).',parameters:{type:'object',properties:{mode:{type:'string',enum:['translate','identify']},target_language:{type:'string',description:'Idioma al que traducir; por defecto español'}},required:['mode']}},
+ {name:'get_news',description:'Busca las noticias más recientes, generales o sobre un tema.',parameters:{type:'object',properties:{topic:{type:'string'},country:{type:'string'}}}},
+ {name:'get_sports',description:'Busca resultados, partidos, tablas o noticias deportivas actuales de un equipo, liga o deporte.',parameters:{type:'object',properties:{query:{type:'string',description:'Equipo, liga o deporte, y qué se quiere saber'}},required:['query']}},
+ {name:'morning_briefing',description:'Reúne el clima, las notas, los temporizadores y las listas pendientes del usuario para darle su resumen del día.'},
+ {name:'set_translator',description:'Activa el modo traductor hacia un idioma, o lo desactiva con off.',parameters:{type:'object',properties:{language:{type:'string',enum:['en','fr','de','it','pt','ja','zh','ko','ar','ru','off']}},required:['language']}},
+ {name:'list_add',description:'Agrega elementos a la lista de compras o de tareas.',parameters:{type:'object',properties:{list:{type:'string',enum:['compras','tareas']},items:{type:'array',items:{type:'string'}}},required:['list','items']}},
+ {name:'list_show',description:'Devuelve los elementos de la lista de compras o de tareas, numerados.',parameters:{type:'object',properties:{list:{type:'string',enum:['compras','tareas']}},required:['list']}},
+ {name:'list_check',description:'Marca o desmarca como hecho un elemento de una lista, por su número.',parameters:{type:'object',properties:{list:{type:'string',enum:['compras','tareas']},number:{type:'integer'},done:{type:'boolean'}},required:['list','number']}},
+ {name:'list_remove',description:'Borra un elemento de una lista por su número, o todos los ya hechos, o toda la lista.',parameters:{type:'object',properties:{list:{type:'string',enum:['compras','tareas']},number:{type:'integer'},done_only:{type:'boolean'},all:{type:'boolean'}},required:['list']}},
+ {name:'save_contact',description:'Guarda un contacto (nombre y teléfono con código de país, solo dígitos) para poder enviarle mensajes. Si falta el código de país, pregúntalo.',parameters:{type:'object',properties:{name:{type:'string'},phone:{type:'string'}},required:['name','phone']}},
+ {name:'compose_message',description:'Prepara un mensaje y muestra un botón que abre WhatsApp, SMS o correo con el texto listo. El usuario debe tocar el botón para enviarlo; Jarvis no puede enviar solo.',parameters:{type:'object',properties:{channel:{type:'string',enum:['whatsapp','sms','email']},to:{type:'string',description:'Nombre del contacto guardado'},phone:{type:'string'},email:{type:'string'},subject:{type:'string'},text:{type:'string'}},required:['channel','text']}},
+ {name:'open_maps',description:'Muestra un botón que abre Google Maps con una ruta o una búsqueda de lugar.',parameters:{type:'object',properties:{query:{type:'string',description:'Destino o lugar'},mode:{type:'string',enum:['search','driving','walking','transit','bicycling']}},required:['query']}},
  {name:'set_mode',description:'Cambia la personalidad de Jarvis.',parameters:{type:'object',properties:{mode:{type:'string',enum:['formal','sarcastico','amistoso']}},required:['mode']}}
 ];
 
@@ -168,6 +196,7 @@ async function getWeather(city){
  }
  const w=await (await fetch('https://api.open-meteo.com/v1/forecast?latitude='+lat+'&longitude='+lon+'&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=auto&forecast_days=2')).json();
  const c=w.current,d=w.daily;
+ try{SV('wx',{txt:Math.round(c.temperature_2m)+'° · '+(WMO[c.weather_code]||''),ts:Date.now()})}catch(e){}
  return {lugar:name,temperatura_c:c.temperature_2m,sensacion_c:c.apparent_temperature,viento_kmh:c.wind_speed_10m,estado:WMO[c.weather_code]||('código '+c.weather_code),hoy:{max:d.temperature_2m_max[0],min:d.temperature_2m_min[0],prob_lluvia_pct:d.precipitation_probability_max[0]},manana:{max:d.temperature_2m_max[1],min:d.temperature_2m_min[1],prob_lluvia_pct:d.precipitation_probability_max[1]}};
 }
 
@@ -266,6 +295,54 @@ function addImage(prompt,aspect){
  load();
 }
 
+function addActions(text,list){
+ hideTyping();
+ const d=document.createElement('div');d.className='msg jarvis';
+ if(text)d.appendChild(document.createTextNode(text+' '));
+ const row=document.createElement('div');row.className='btnrow';
+ list.forEach(x=>{const b=document.createElement('button');b.className='lnk';b.textContent=x.t;b.onclick=x.f;row.appendChild(b)});
+ d.appendChild(row);log.appendChild(d);log.scrollTop=log.scrollHeight;
+}
+async function collectDiag(){
+ const d={hora:new Date().toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})};
+ try{const b=await navigator.getBattery();d.bateria_pct=Math.round(b.level*100);d.cargando=b.charging}catch(e){}
+ d.en_linea=navigator.onLine;
+ const c=navigator.connection;if(c){d.tipo_red=c.effectiveType;d.mbps=c.downlink;d.latencia_ms=c.rtt}
+ d.nucleos=navigator.hardwareConcurrency||null;d.ram_gb=navigator.deviceMemory||null;
+ d.pantalla=screen.width+'x'+screen.height;
+ try{const e=await navigator.storage.estimate();d.almacenamiento_app_mb=Math.round((e.usage||0)/1048576)}catch(e){}
+ for(const n of ['microphone','geolocation']){try{d['permiso_'+n]=(await navigator.permissions.query({name:n})).state}catch(e){}}
+ d.voces=speechSynthesis.getVoices().length;
+ d.clave_ia=!!store.get('key');d.modelo=store.get('model')||'automático';d.modo=MODES[mode()].n;
+ d.notas=notes.length;d.temporizadores=timers.length;
+ d.pendientes=lists.compras.filter(x=>!x.d).length+lists.tareas.filter(x=>!x.d).length;
+ return d;
+}
+function showDiag(d){
+ const p=$('dgl');p.innerHTML='';const warns=[];
+ const row=(k,v,pct,warn)=>{
+  const r=document.createElement('div');r.className='dg';
+  const t=document.createElement('div');t.className='dgt';
+  const s1=document.createElement('span');s1.textContent=k;const s2=document.createElement('b');s2.textContent=v;t.append(s1,s2);r.appendChild(t);
+  if(pct!=null){const b=document.createElement('div');b.className='bar'+(warn?' w':'');const i=document.createElement('i');i.style.width=Math.max(3,Math.min(100,pct))+'%';b.appendChild(i);r.appendChild(b)}
+  p.appendChild(r);
+ };
+ if(d.bateria_pct!=null){const w=d.bateria_pct<20&&!d.cargando;if(w)warns.push('batería baja');row('Batería',d.bateria_pct+'%'+(d.cargando?' · cargando':''),d.bateria_pct,w)}
+ {const w=!d.en_linea;if(w)warns.push('sin conexión');row('Conexión',d.en_linea?((d.tipo_red||'en línea')+(d.mbps?' · '+d.mbps+' Mbps':'')):'sin conexión',d.en_linea?Math.min(100,(d.mbps||5)*10):3,w)}
+ if(d.ram_gb)row('Memoria del dispositivo',d.ram_gb+' GB',Math.min(100,d.ram_gb*12.5));
+ if(d.nucleos)row('Núcleos de proceso',String(d.nucleos),Math.min(100,d.nucleos*12.5));
+ row('Pantalla',d.pantalla);
+ if(d.almacenamiento_app_mb!=null)row('Almacenamiento de Jarvis',d.almacenamiento_app_mb+' MB',Math.min(100,d.almacenamiento_app_mb));
+ if(d.permiso_microphone){const w=d.permiso_microphone==='denied';if(w)warns.push('micrófono bloqueado');row('Micrófono',d.permiso_microphone==='granted'?'permitido':d.permiso_microphone==='denied'?'bloqueado':'por pedir',d.permiso_microphone==='granted'?100:25,w)}
+ if(d.permiso_geolocation)row('Ubicación',d.permiso_geolocation==='granted'?'permitida':d.permiso_geolocation==='denied'?'bloqueada':'por pedir',d.permiso_geolocation==='granted'?100:25);
+ row('Voces instaladas',String(d.voces),Math.min(100,d.voces*5));
+ {const w=!d.clave_ia;if(w)warns.push('falta la clave de IA');row('Inteligencia artificial',d.clave_ia?('conectada · '+d.modelo):'sin clave',d.clave_ia?100:3,w)}
+ row('Modo',d.modo);
+ row('Notas · temporizadores · pendientes',d.notas+' · '+d.temporizadores+' · '+d.pendientes);
+ const s=$('dgs');s.className=warns.length?'w':'';s.textContent=warns.length?('⚠ Atención: '+warns.join(', ')):'✔ Todos los sistemas operativos';
+ $('diag').style.display='block';
+}
+
 async function runTool(name,a){
  try{
   switch(name){
@@ -308,8 +385,8 @@ async function runTool(name,a){
     return {ok:true,archivo:plist[pidx].name};
    }
    case 'show_action':
-    if(a.kind==='camera')addAction('','📷 Tomar foto',()=>$('cam').click());
-    else if(a.kind==='gallery')addAction('','🖼 Abrir galería',()=>$('gal').click());
+    if(a.kind==='camera')addAction('','📷 Tomar foto',()=>{photoIntent=null;$('cam').click()});
+    else if(a.kind==='gallery')addAction('','🖼 Abrir galería',()=>{photoIntent=null;$('gal').click()});
     else addAction('','🎵 Elegir archivos',()=>$('fil').click());
     return {ok:true,nota:'Se mostró un botón; el usuario debe tocarlo.'};
    case 'generate_image':
@@ -325,6 +402,78 @@ async function runTool(name,a){
     const res=await groundedSearch(String(a.query||'')+'\nResponde con datos actuales, breve y preciso, en texto plano, en el idioma con código '+lang+'.');
     pendingExtras.push(()=>showSources(res,''));
     return {resultado:res.text,fuentes:res.sources.map(s=>s.title)};
+   }
+   case 'system_diagnostic':{const d=await collectDiag();showDiag(d);return d}
+   case 'photo_assist':{
+    const intent=a.mode==='identify'?{type:'identify'}:{type:'translate',target:a.target_language||'español'};
+    addActions('',[{t:'📷 Cámara',f:()=>{photoIntent=intent;$('cam').click()}},{t:'🖼 Galería',f:()=>{photoIntent=intent;$('gal').click()}}]);
+    return {ok:true,nota:'Botones mostrados; el usuario debe tocar uno.'};
+   }
+   case 'get_news':{
+    const today=new Date().toLocaleDateString(lang,{dateStyle:'full'});
+    const p='Hoy es '+today+'. Busca en la web las noticias más recientes'+(a.topic?' sobre: '+a.topic:' más importantes del día')+'. Ubicación aproximada del usuario: '+(a.country||locHint())+'. Devuelve de 4 a 5 titulares con una frase de resumen cada uno, indicando el medio y la fecha. Solo noticias de los últimos días; si no hay recientes, dilo. Tono neutral y sin opinar. Texto plano sin markdown. Responde en el idioma con código '+lang+'.';
+    const res=await groundedSearch(p);
+    pendingExtras.push(()=>showSources(res,''));
+    return {noticias:res.text,fecha_de_hoy:today,fuentes:res.sources.map(s=>s.title)};
+   }
+   case 'get_sports':{
+    const today=new Date().toLocaleDateString(lang,{dateStyle:'full'});
+    const p='Hoy es '+today+'. Busca en la web información deportiva actual: '+String(a.query||'')+'. Indica marcador, competición y fecha del partido; si es una tabla, indica la jornada y la fecha; si el partido es futuro, di cuándo es. Si no encuentras datos recientes, dilo con claridad. Texto plano sin markdown. Responde en el idioma con código '+lang+'.';
+    const res=await groundedSearch(p);
+    pendingExtras.push(()=>showSources(res,''));
+    return {deportes:res.text,fecha_de_hoy:today,fuentes:res.sources.map(s=>s.title)};
+   }
+   case 'morning_briefing':{
+    let w;try{w=await getWeather('')}catch(e){w={error:'No pude obtener la ubicación'}}
+    return {clima:w,notas:notes.map(n=>n.t),temporizadores:timers.map(t=>({para:t.label||'sin etiqueta',faltan_segundos:Math.max(0,Math.round((t.end-Date.now())/1000))})),tareas_pendientes:lists.tareas.filter(x=>!x.d).map(x=>x.t),compras_pendientes:lists.compras.filter(x=>!x.d).map(x=>x.t)};
+   }
+   case 'set_translator':
+    store.set('tr',a.language==='off'?'':a.language);paintTr();return {ok:true};
+   case 'list_add':{
+    const L=lists[a.list];if(!L)return {error:'Lista desconocida'};
+    (a.items||[]).forEach(t=>{t=String(t).trim();if(t)L.push({t:t,d:false})});
+    SV('lists',lists);return {ok:true,total:L.length};
+   }
+   case 'list_show':{
+    const L=lists[a.list];if(!L)return {error:'Lista desconocida'};
+    return {elementos:L.map((x,i)=>(i+1)+'. '+x.t+(x.d?' (hecho)':''))};
+   }
+   case 'list_check':{
+    const L=lists[a.list];if(!L)return {error:'Lista desconocida'};
+    const i=(a.number|0)-1;if(i<0||i>=L.length)return {error:'Número inválido'};
+    L[i].d=a.done!==false;SV('lists',lists);return {ok:true};
+   }
+   case 'list_remove':{
+    const L=lists[a.list];if(!L)return {error:'Lista desconocida'};
+    if(a.all)L.length=0;
+    else if(a.done_only){for(let i=L.length-1;i>=0;i--)if(L[i].d)L.splice(i,1)}
+    else{const i=(a.number|0)-1;if(i<0||i>=L.length)return {error:'Número inválido'};L.splice(i,1)}
+    SV('lists',lists);return {ok:true};
+   }
+   case 'save_contact':{
+    const ph=String(a.phone||'').replace(/\D/g,'');
+    if(ph.length<8)return {error:'Teléfono inválido; pida el número con código de país'};
+    const n=String(a.name||'').trim();if(!n)return {error:'Falta el nombre'};
+    contacts[n.toLowerCase()]={n:n,p:ph};SV('contacts',contacts);return {ok:true};
+   }
+   case 'compose_message':{
+    const to=String(a.to||'').toLowerCase().trim();
+    let phone=String(a.phone||'').replace(/\D/g,'');
+    if(!phone&&to){const k=Object.keys(contacts).find(x=>x===to||x.includes(to)||to.includes(x));if(k)phone=contacts[k].p}
+    const enc=encodeURIComponent(String(a.text||''));
+    let url,label;
+    if(a.channel==='sms'){url='sms:'+(phone?'+'+phone:'')+'?body='+enc;label='💬 Abrir SMS'}
+    else if(a.channel==='email'){url='mailto:'+(a.email||'')+'?subject='+encodeURIComponent(a.subject||'')+'&body='+enc;label='✉️ Abrir correo'}
+    else{url='https://wa.me/'+(phone||'')+'?text='+enc;label='💬 Abrir WhatsApp'}
+    addAction('',label,null,url);
+    return {ok:true,numero_encontrado:!!phone,nota:phone?'Botón mostrado; el usuario debe tocarlo para enviar.':'No hay número guardado: el botón abre la app para elegir contacto. Ofrece guardar el número del contacto.'};
+   }
+   case 'open_maps':{
+    const q=encodeURIComponent(String(a.query||''));
+    const m=a.mode&&a.mode!=='search'?a.mode:'';
+    const url=m?'https://www.google.com/maps/dir/?api=1&destination='+q+'&travelmode='+m:'https://www.google.com/maps/search/?api=1&query='+q;
+    addAction('','🗺 Abrir en Maps',null,url);
+    return {ok:true,nota:'Botón mostrado; el usuario debe tocarlo.'};
    }
    case 'set_mode':
     if(!MODES[a.mode])return {error:'Modo desconocido'};
@@ -343,7 +492,7 @@ function buildSystem(){
  +MODES[mode()].p+' Trata al usuario como "'+title()+'"'+who+'. Sé eficiente, directo y analítico. Si el usuario pide algo imprudente, adviértele con calma antes de ayudar. '
  +'Fecha y hora actuales del usuario: '+now+'. '
  +(facts.length?'Datos que el usuario te pidió recordar: '+facts.join('; ')+'. ':'')
- +'Dispones de herramientas: úsalas cuando el usuario pida el clima, temporizadores o recordatorios, notas, que recuerdes o olvides datos, música o videos de YouTube o Spotify, controlar el reproductor de archivos, tomar una foto, abrir la galería o elegir archivos, generar una imagen, buscar opciones para comprar algo, buscar información actual en la web, o cambiar tu modo de personalidad. Nunca inventes datos del clima. Para compras usa find_products y resume las mejores opciones con nombre, precio aproximado y por qué convienen, aclarando que los precios son aproximados y varían según la tienda y el país. Al generar imágenes, escribe la descripción en inglés y no describas el resultado antes de verlo. Tras usar una herramienta, confirma brevemente en el idioma del usuario. Si el usuario envía una foto, descríbela o respóndele sobre ella. '
+ +'Dispones de herramientas: úsalas cuando el usuario pida el clima, temporizadores o recordatorios, notas, que recuerdes o olvides datos, música o videos de YouTube o Spotify, controlar el reproductor de archivos, tomar una foto, abrir la galería o elegir archivos, generar una imagen, buscar opciones para comprar algo, buscar información actual en la web, o cambiar tu modo de personalidad; también para el resumen del día (morning_briefing) cuando diga buenos días o pida su resumen, el modo traductor, las listas de compras y tareas, guardar contactos, preparar mensajes de WhatsApp, SMS o correo, y abrir rutas o lugares en Maps; también el diagnóstico de sistemas (system_diagnostic) cuando pregunte por el estado de tus sistemas, traducir o identificar con la cámara (photo_assist), y noticias o deportes (get_news, get_sports), indicando siempre la fecha de la información, con tono neutral en temas políticos y resumida en pocas frases habladas. Nunca inventes datos del clima. Si falta el número de un contacto o su código de país, pídelo antes de preparar el mensaje. Para compras usa find_products y resume las mejores opciones con nombre, precio aproximado y por qué convienen, aclarando que los precios son aproximados y varían según la tienda y el país. Al generar imágenes, escribe la descripción en inglés y no describas el resultado antes de verlo. Tras usar una herramienta, confirma brevemente en el idioma del usuario. Si el usuario envía una foto, descríbela o respóndele sobre ella. '
  +'Por defecto responde breve, de dos o tres frases, pensadas para ser habladas en voz alta. Si el usuario pide información extensa (una explicación, un resumen, una historia, pasos o una lista), da la respuesta completa y detallada, en párrafos cortos separados por una línea en blanco. Nunca uses markdown, asteriscos, viñetas ni emojis. IMPORTANTE: responde siempre en el mismo idioma en que el usuario te hable.';
 }
 
@@ -369,15 +518,17 @@ async function generate(key,system,contents,withTools=true){
  throw new Error(quota?'Límite gratuito alcanzado por ahora. Espere un minuto e inténtelo de nuevo.':(lastErr||'Sin respuesta'));
 }
 
-async function ask(userText,img){
+async function ask(userText,img,label){
  const key=store.get('key');
  if(!key){const m='Necesito su clave de acceso, '+title()+'. Abra los ajustes y péguela allí.';add('jarvis',m);if(!textOnly)speak(m);return}
+ const trl=store.get('tr');
+ if(trl)return translateAsk(userText,trl);
  busy=true;setState('','Procesando...');showTyping();
  const l=detectLang(userText);lang=LANGCODE[l]||lang;store.set('lang',lang);
- history.push({role:'user',content:(img?'[foto] ':'')+userText});
+ history.push({role:'user',content:(img?'[foto] ':'')+(label||userText)});
  try{
   const contents=history.slice(-11).map(h=>({role:h.role==='assistant'?'model':'user',parts:[{text:h.content}]}));
-  if(img)contents[contents.length-1].parts.push({inlineData:{mimeType:'image/jpeg',data:img}});
+  if(img){const lp=contents[contents.length-1].parts;lp[0].text=userText;lp.push({inlineData:{mimeType:'image/jpeg',data:img}})}
   const system=buildSystem();
   let reply='';
   for(let step=0;step<5;step++){
@@ -407,6 +558,41 @@ async function ask(userText,img){
  hideTyping();busy=false;
  if(textOnly&&!speaking)setState('','Modo escritura');
 }
+
+const TRN={en:'English',fr:'français',de:'Deutsch',it:'italiano',pt:'português',ja:'japonés',zh:'chino mandarín',ko:'coreano',ar:'árabe',ru:'ruso'};
+function paintTr(){const t=store.get('tr');$('trb').classList.toggle('on',!!t);$('trb').title=t?('Traductor → '+TRN[t]+' (tocar para apagar)'):'Traductor'}
+async function translateAsk(text,tr){
+ const key=store.get('key');
+ if(!key){const m='Necesito su clave de acceso, '+title()+'.';add('jarvis',m);return}
+ busy=true;setState('','Traduciendo...');showTyping();
+ const system='Eres un traductor simultáneo. El idioma del otro interlocutor es '+TRN[tr]+'. Si el texto del usuario está en '+TRN[tr]+', tradúcelo al español; en cualquier otro caso, tradúcelo a '+TRN[tr]+'. Responde SOLO con el código BCP-47 del idioma de salida, una barra vertical y la traducción, sin comentarios ni comillas. Ejemplo: en-US|Hello.';
+ try{
+  const c=await generate(key,system,[{role:'user',parts:[{text:text}]}],false);
+  const raw=c.parts.map(p=>p.text||'').join('').trim();
+  const m=raw.match(/^([a-z]{2,3}(?:-[A-Za-z0-9]{2,4})?)\s*\|\s*([\s\S]*)$/);
+  const code=m?m[1]:null,out=(m?m[2]:raw).trim();
+  add('jarvis','🌐 '+out);
+  if(!textOnly)speak(out,null,code||undefined);
+ }catch(e){
+  add('jarvis','Fallo en mis sistemas: '+e.message);
+ }
+ hideTyping();busy=false;
+ if(textOnly&&!speaking)setState('','Modo escritura');
+}
+function choose(title,opts,cb){
+ const p=$('pick'),l=$('pickl');$('pickt').textContent=title;l.innerHTML='';
+ opts.forEach(o=>{const b=document.createElement('button');b.className='lnk';b.textContent=o.t;b.onclick=()=>{p.style.display='none';cb(o.v)};l.appendChild(b)});
+ p.style.display='block';
+}
+$('pclose2').onclick=()=>{$('pick').style.display='none'};
+$('trb').onclick=()=>{
+ if(store.get('tr')){store.set('tr','');paintTr();add('jarvis','Modo traductor desactivado, '+title()+'.');return}
+ choose('Traducir a...',Object.keys(TRN).map(k=>({t:TRN[k],v:k})),v=>{store.set('tr',v);paintTr();add('jarvis','Modo traductor activado hacia '+TRN[v]+'. Hable y lo traduzco; si habla en '+TRN[v]+', lo paso a español.')});
+};
+$('sumb').onclick=()=>{
+ paused=false;viaVoice=true;textOnly=false;awake=true;
+ add('user','☀️ Resumen del día');ask('Buenos días Jarvis, dame mi resumen del día.');
+};
 
 function handleHeard(text){
  const wake=(store.get('wake','hey jarvis')||'hey jarvis').toLowerCase();
@@ -470,20 +656,36 @@ function toJpeg(file,max){
   img.src=u;
  });
 }
-$('camb').onclick=()=>$('cam').click();
-$('galb').onclick=()=>$('gal').click();
+$('camb').onclick=()=>{photoIntent=null;$('cam').click()};
+$('galb').onclick=()=>{photoIntent=null;$('gal').click()};
+$('trcam').onclick=()=>{photoIntent={type:'translate',target:'español'};$('cam').click()};
+$('idb').onclick=()=>{photoIntent={type:'identify'};$('cam').click()};
+function quick(label,text){paused=false;viaVoice=true;textOnly=false;awake=true;add('user',label);ask(text)}
+$('sysb').onclick=()=>quick('🛰 Estado de sistemas','Jarvis, estado de sistemas.');
+$('newsb').onclick=()=>quick('📰 Noticias de hoy','Dame las noticias principales de hoy.');
+$('dclose').onclick=()=>{$('diag').style.display='none'};
 $('musb').onclick=()=>$('fil').click();
 $('cam').onchange=$('gal').onchange=async e=>{
  const f=e.target.files[0];e.target.value='';if(!f)return;
  try{
   const url=await toJpeg(f,1024);
   const typed=txt.value.trim();txt.value='';
-  const t=typed||'Describe lo que ves y ayúdame con ello.';
+  let t=typed||'Describe lo que ves y ayúdame con ello.',shown=typed||'📷',label=null;
+  if(photoIntent){
+   const pi=photoIntent;photoIntent=null;
+   if(pi.type==='translate'){
+    t='Traduce al '+pi.target+' todo el texto que aparece en la imagen. Indica primero de qué idioma es y luego la traducción, respetando el orden (por ejemplo, de un menú o un cartel). Si no hay texto legible, dilo.'+(typed?' Indicación del usuario: '+typed:'');
+    shown='🈯 Traducir foto';label='Traducir foto';
+   }else{
+    t='Identifica lo que aparece en la imagen (planta, animal, producto, objeto, monumento, lugar...). Dime qué es, tu grado de certeza y datos útiles. No identifiques a personas por su rostro. Si es una planta, hongo o animal, advierte que no debe consumirse ni tocarse basándose solo en esta identificación.'+(typed?' Indicación del usuario: '+typed:'');
+    shown='🔍 Identificar';label='Identificar foto';
+   }
+  }
   const d=document.createElement('div');d.className='msg user';
   const im=new Image();im.src=url;im.className='pic';d.appendChild(im);
-  d.appendChild(document.createTextNode(typed||'📷'));
+  d.appendChild(document.createTextNode(shown));
   log.appendChild(d);log.scrollTop=log.scrollHeight;
-  awake=true;ask(t,url.split(',')[1]);
+  awake=true;ask(t,url.split(',')[1],label);
  }catch(err){add('jarvis','Fallo en mis sistemas: '+err.message)}
 };
 $('fil').onchange=e=>{
@@ -513,6 +715,22 @@ function renderPanel(){
  sec('NOTAS',notes.map(n=>n.t),i=>{notes.splice(i,1);SV('notes',notes)});
  sec('TEMPORIZADORES',timers.map(t=>(t.label||'Temporizador')+' · '+new Date(t.end).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})),i=>{const t=timers[i];clearTimeout(timerH[t.id]);delete timerH[t.id];timers.splice(i,1);SV('timers',timers)});
  sec('LO QUE RECUERDO DE USTED',facts,i=>{facts.splice(i,1);SV('facts',facts)});
+ ['compras','tareas'].forEach(k=>{
+  const h=document.createElement('h3');h.textContent=k.toUpperCase();p.appendChild(h);
+  if(!lists[k].length){const e=document.createElement('p');e.textContent='Nada por ahora.';p.appendChild(e);return}
+  lists[k].forEach((it,i)=>{
+   const r=document.createElement('div');r.className='row';
+   const lab=document.createElement('label');lab.style.cssText='display:flex;gap:10px;align-items:center;flex:1';
+   const cb=document.createElement('input');cb.type='checkbox';cb.checked=!!it.d;
+   cb.onchange=()=>{it.d=cb.checked;SV('lists',lists);renderPanel()};
+   const s=document.createElement('span');s.textContent=it.t;s.style.textDecoration=it.d?'line-through':'none';s.style.opacity=it.d?'.55':'1';
+   lab.append(cb,s);
+   const b=document.createElement('button');b.textContent='✕';b.setAttribute('aria-label','Borrar');
+   b.onclick=()=>{lists[k].splice(i,1);SV('lists',lists);renderPanel()};
+   r.append(lab,b);p.appendChild(r);
+  });
+ });
+ sec('CONTACTOS',Object.keys(contacts).map(k=>contacts[k].n+' · +'+contacts[k].p),i=>{delete contacts[Object.keys(contacts)[i]];SV('contacts',contacts)});
 }
 $('notesbtn').onclick=()=>{renderPanel();$('panel').style.display='block'};
 $('pclose').onclick=()=>{$('panel').style.display='none'};
@@ -551,8 +769,29 @@ $('save').onclick=()=>{
  store.set('listen',$('s-listen').value);saveVoice();$('settings').style.display='none';
 };
 
+function tickClock(){
+ const d=new Date(),h=d.getHours(),m=d.getMinutes();
+ $('clk').textContent=(h<10?'0':'')+h+':'+(m<10?'0':'')+m;
+ $('per').textContent=h>=5&&h<12?'MAÑANA':h>=12&&h<14?'MEDIODÍA':h>=14&&h<20?'TARDE':'NOCHE';
+ try{$('dte').textContent=d.toLocaleDateString(lang,{weekday:'long',day:'numeric',month:'long'})}catch(e){}
+}
+let lastChips='';
+function paintChips(){
+ const c=[];
+ const wx=J('wx',null);if(wx&&Date.now()-wx.ts<10800000)c.push(wx.txt);
+ const pend=lists.compras.filter(x=>!x.d).length+lists.tareas.filter(x=>!x.d).length;
+ if(pend)c.push(pend+(pend===1?' pendiente':' pendientes'));
+ if(timers.length){
+  const t=timers.slice().sort((x,y)=>x.end-y.end)[0];
+  const s=Math.max(0,Math.round((t.end-Date.now())/1000));
+  c.push('⏱ '+String(Math.floor(s/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0'));
+ }
+ const key=c.join('|');if(key===lastChips)return;lastChips=key;
+ const box=$('chips');box.innerHTML='';
+ c.forEach(t=>{const s=document.createElement('span');s.className='cp';s.textContent=t;box.appendChild(s)});
+}
 speechSynthesis.onvoiceschanged=()=>{};
-paintMode();
+paintMode();paintTr();tickClock();paintChips();setInterval(tickClock,15000);setInterval(paintChips,1000);
 history.slice(-8).forEach(h=>add(h.role==='assistant'?'jarvis':'user',h.content));
 armTimers();
 if(!store.get('key'))setTimeout(()=>{$('gear').click()},500);
