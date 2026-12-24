@@ -113,17 +113,45 @@ body.pl #log{padding-bottom:150px}
 .gen .ld{display:flex;align-items:center;gap:10px;color:#9fc9d6;font-size:13px}
 .btnrow{display:flex;gap:8px;flex-wrap:wrap;margin-top:4px}
 .msg iframe{display:block;width:100%;height:56px;border:0;border-radius:8px;margin-top:8px}
-.dg{margin:12px 0}
+.dg{margin:12px 0;opacity:0;transform:translateX(-16px);transition:opacity .45s,transform .45s}
+.dg.in{opacity:1;transform:none}
 .dgt{display:flex;justify-content:space-between;gap:10px;font-size:13px;color:#9fe3ff;margin-bottom:4px}
 .dgt b{color:#e1f5fe;font-weight:500;text-align:right}
 .bar{height:6px;border-radius:3px;background:#0d3b5e;overflow:hidden}
-.bar i{display:block;height:100%;background:#4fe3e8;border-radius:3px}
+.bar i{display:block;width:0;height:100%;background:var(--c);border-radius:3px;transition:width 1.1s cubic-bezier(.2,.8,.2,1),background .5s}
 .bar.w i{background:#ff8a65}
 .dring{width:70px;height:70px;border:2px dashed #29b6f6;border-radius:50%;margin:0 auto 14px;animation:spin 8s linear infinite;position:relative}
 .dring::after{content:"";position:absolute;inset:22px;border-radius:50%;background:#29b6f6;opacity:.8}
-#dgs{text-align:center;font-size:14px;margin:6px 0 10px;color:#69f0ae}
+#diag{--c:#ffb74d;display:block;visibility:hidden;opacity:0;transform:scale(1.06);pointer-events:none;overflow-x:hidden;background:rgba(1,6,13,.965);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px);transition:opacity .5s,transform .6s cubic-bezier(.2,.8,.2,1),visibility 0s .5s}
+#diag.on{visibility:visible;opacity:1;transform:none;pointer-events:auto;transition:opacity .5s,transform .6s cubic-bezier(.2,.8,.2,1)}
+#diag.ok{--c:#69f0ae}
+#diag h2{text-align:center;letter-spacing:2px;transition:letter-spacing 1s cubic-bezier(.2,.8,.2,1)}
+#diag.on h2{letter-spacing:5px}
+#dorb{width:104px;height:104px;margin:10px auto 2px;transform:scale(.2);opacity:0;transition:transform .9s cubic-bezier(.2,1.3,.4,1),opacity .5s}
+#dorb svg{display:block;width:100%;height:100%;overflow:visible}
+#diag.on #dorb{transform:none;opacity:1}
+#diag.an .o3{animation-duration:2.2s}
+#diag.an .o4{animation-duration:3.5s}
+#diag.an .o1{animation-duration:9s}
+#diag.an .o5,#diag.an .oc{animation-duration:.7s}
+.scan{position:absolute;left:0;right:0;top:0;height:60px;opacity:0;pointer-events:none;background:linear-gradient(180deg,transparent,color-mix(in srgb,var(--c) 22%,transparent) 85%,var(--c));border-bottom:1.5px solid var(--c)}
+#diag.an .scan{opacity:1;animation:scan 1.7s ease-in-out infinite}
+@keyframes scan{0%{transform:translateY(-70px)}100%{transform:translateY(900px)}}
+#dclose{opacity:0;transform:translateY(8px);transition:opacity .5s,transform .5s}
+#dclose.in{opacity:1;transform:none}
+@keyframes pop{0%{transform:scale(.8);opacity:0}100%{transform:none;opacity:1}}
+#dgs.pop{animation:pop .7s cubic-bezier(.2,1.4,.4,1)}
+@media (prefers-reduced-motion:reduce){#diag .scan{display:none}}
+#dgs{text-align:center;font-size:14px;margin:6px 0 10px;color:var(--c);transition:color .5s}
 #dgs.w{color:#ffab91}
 #pickl{display:flex;flex-direction:column;gap:10px;align-items:flex-start}
+.igrid{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-bottom:6px}
+.th{padding:0;border:0;border-radius:8px;overflow:hidden;aspect-ratio:1;background:#0d3b5e}
+.th img{display:block;width:100%;height:100%;object-fit:cover;margin:0;border-radius:0}
+.note{font-size:11px;color:#6fa8bd;margin-bottom:6px}
+#lb{display:none;position:fixed;inset:0;z-index:12;background:rgba(1,6,13,.96);flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:16px}
+#lb img{max-width:100%;max-height:68vh;border-radius:10px;object-fit:contain}
+#lbcap{font-size:12px;color:#9fc9d6;text-align:center;max-width:92%}
 .sec{background:#06223a;border:1px solid #1565c0;color:#9fe3ff}
 </style>
 </head>
@@ -156,7 +184,9 @@ body.pl #log{padding-bottom:150px}
 
 <div id="pick"><h2 id="pickt">ELEGIR</h2><div id="pickl"></div><br><button id="pclose2" style="padding:12px 24px">Cancelar</button></div>
 
-<div id="diag"><h2>DIAGNÓSTICO DE SISTEMAS</h2><div class="dring"></div><div id="dgs"></div><div id="dgl"></div><br><button id="dclose" style="padding:12px 24px">Cerrar</button></div>
+<div id="lb"><img id="lbimg" alt=""><div id="lbcap"></div><div class="btnrow"><a class="lnk" id="lbsrc" target="_blank" rel="noopener">🔗 Fuente</a><button class="lnk" id="lbsave">💾 Guardar</button><button class="lnk" id="lbx">Cerrar</button></div></div>
+
+<div id="diag"><div class="scan"></div><h2>DIAGNÓSTICO DE SISTEMAS</h2><div id="dorb"></div><div id="dgs"></div><div id="dgl"></div><br><button id="dclose" style="padding:12px 24px">Cerrar</button></div>
 
 <div id="settings">
 <h2>AJUSTES</h2>

@@ -168,6 +168,7 @@ const TOOLS=[
  {name:'generate_image',description:'Genera una imagen a partir de una descripción y la muestra en el chat. Escribe la descripción en inglés, detallada y con estilo. No generes personas reales identificables ni contenido sexual o violento.',parameters:{type:'object',properties:{prompt:{type:'string',description:'Descripción de la imagen en inglés'},aspect:{type:'string',enum:['square','landscape','portrait']}},required:['prompt']}},
  {name:'find_products',description:'Busca en la web opciones reales para comprar un producto, baratas y de buena calidad, con precios aproximados.',parameters:{type:'object',properties:{item:{type:'string',description:'Qué quiere comprar'},budget:{type:'string',description:'Presupuesto máximo, opcional'},country:{type:'string',description:'País o ciudad, si el usuario lo dijo'}},required:['item']}},
  {name:'search_web',description:'Busca información actual en la web: noticias, datos recientes, precios, resultados.',parameters:{type:'object',properties:{query:{type:'string'}},required:['query']}},
+ {name:'search_images',description:'Busca fotos existentes en internet y las muestra como miniaturas en el chat (para pedidos como "búscame una imagen de..."). No crea imágenes nuevas; para eso usa generate_image.',parameters:{type:'object',properties:{query_en:{type:'string',description:'Términos de búsqueda en inglés, breves'},query_user:{type:'string',description:'La misma búsqueda en el idioma del usuario'},is_product:{type:'boolean',description:'true si es un producto que se podría comprar'}},required:['query_en']}},
  {name:'system_diagnostic',description:'Muestra un panel con el estado de los sistemas del dispositivo y de Jarvis (batería, conexión, memoria, permisos) y devuelve los datos.'},
  {name:'photo_assist',description:'Muestra botones para que el usuario tome o elija una foto que Jarvis traducirá (texto de carteles, menús, etiquetas) o identificará (plantas, animales, productos, objetos, lugares).',parameters:{type:'object',properties:{mode:{type:'string',enum:['translate','identify']},target_language:{type:'string',description:'Idioma al que traducir; por defecto español'}},required:['mode']}},
  {name:'get_news',description:'Busca las noticias más recientes, generales o sobre un tema.',parameters:{type:'object',properties:{topic:{type:'string'},country:{type:'string'}}}},
@@ -312,35 +313,98 @@ async function collectDiag(){
  d.pantalla=screen.width+'x'+screen.height;
  try{const e=await navigator.storage.estimate();d.almacenamiento_app_mb=Math.round((e.usage||0)/1048576)}catch(e){}
  for(const n of ['microphone','geolocation']){try{d['permiso_'+n]=(await navigator.permissions.query({name:n})).state}catch(e){}}
- d.voces=speechSynthesis.getVoices().length;
+ let vs=speechSynthesis.getVoices();
+ if(!vs.length){await new Promise(r=>{speechSynthesis.addEventListener('voiceschanged',()=>r(),{once:true});setTimeout(r,1500)});vs=speechSynthesis.getVoices()}
+ d.voces=vs.length;
  d.clave_ia=!!store.get('key');d.modelo=store.get('model')||'automático';d.modo=MODES[mode()].n;
  d.notas=notes.length;d.temporizadores=timers.length;
  d.pendientes=lists.compras.filter(x=>!x.d).length+lists.tareas.filter(x=>!x.d).length;
  return d;
 }
+let dgT=[];
+function countUp(el,c,dur){
+ const s=performance.now();
+ (function f(now){
+  const p=Math.min(1,(now-s)/dur),e=1-Math.pow(1-p,3);
+  el.textContent=(c.n*e).toFixed(c.dec||0)+c.suf;
+  if(p<1)requestAnimationFrame(f);
+ })(s);
+}
+function closeDiag(){dgT.forEach(clearTimeout);dgT=[];$('diag').className='';$('dclose').className=''}
 function showDiag(d){
- const p=$('dgl');p.innerHTML='';const warns=[];
- const row=(k,v,pct,warn)=>{
+ dgT.forEach(clearTimeout);dgT=[];
+ const box=$('diag'),p=$('dgl'),s=$('dgs');
+ if(!$('dorb').firstChild)$('dorb').innerHTML=$('orb').innerHTML;
+ p.innerHTML='';const warns=[];
+ const row=(k,v,pct,warn,cnt)=>{
   const r=document.createElement('div');r.className='dg';
   const t=document.createElement('div');t.className='dgt';
-  const s1=document.createElement('span');s1.textContent=k;const s2=document.createElement('b');s2.textContent=v;t.append(s1,s2);r.appendChild(t);
-  if(pct!=null){const b=document.createElement('div');b.className='bar'+(warn?' w':'');const i=document.createElement('i');i.style.width=Math.max(3,Math.min(100,pct))+'%';b.appendChild(i);r.appendChild(b)}
+  const s1=document.createElement('span');s1.textContent=k;const s2=document.createElement('b');s2.textContent=v;
+  if(cnt)s2.dataset.cnt=JSON.stringify(cnt);
+  t.append(s1,s2);r.appendChild(t);
+  if(pct!=null){const b=document.createElement('div');b.className='bar'+(warn?' w':'');const i=document.createElement('i');i.dataset.w=Math.max(3,Math.min(100,pct));b.appendChild(i);r.appendChild(b)}
   p.appendChild(r);
  };
- if(d.bateria_pct!=null){const w=d.bateria_pct<20&&!d.cargando;if(w)warns.push('batería baja');row('Batería',d.bateria_pct+'%'+(d.cargando?' · cargando':''),d.bateria_pct,w)}
+ if(d.bateria_pct!=null){const w=d.bateria_pct<20&&!d.cargando;if(w)warns.push('batería baja');row('Batería',d.bateria_pct+'%'+(d.cargando?' · cargando':''),d.bateria_pct,w,{n:d.bateria_pct,suf:'%'+(d.cargando?' · cargando':'')})}
  {const w=!d.en_linea;if(w)warns.push('sin conexión');row('Conexión',d.en_linea?((d.tipo_red||'en línea')+(d.mbps?' · '+d.mbps+' Mbps':'')):'sin conexión',d.en_linea?Math.min(100,(d.mbps||5)*10):3,w)}
- if(d.ram_gb)row('Memoria del dispositivo',d.ram_gb+' GB',Math.min(100,d.ram_gb*12.5));
- if(d.nucleos)row('Núcleos de proceso',String(d.nucleos),Math.min(100,d.nucleos*12.5));
+ if(d.ram_gb)row('Memoria del dispositivo',d.ram_gb+' GB',Math.min(100,d.ram_gb*12.5),false,{n:d.ram_gb,suf:' GB'});
+ if(d.nucleos)row('Núcleos de proceso',String(d.nucleos),Math.min(100,d.nucleos*12.5),false,{n:d.nucleos,suf:''});
  row('Pantalla',d.pantalla);
- if(d.almacenamiento_app_mb!=null)row('Almacenamiento de Jarvis',d.almacenamiento_app_mb+' MB',Math.min(100,d.almacenamiento_app_mb));
+ if(d.almacenamiento_app_mb!=null)row('Almacenamiento de Jarvis',d.almacenamiento_app_mb+' MB',Math.min(100,d.almacenamiento_app_mb),false,{n:d.almacenamiento_app_mb,suf:' MB'});
  if(d.permiso_microphone){const w=d.permiso_microphone==='denied';if(w)warns.push('micrófono bloqueado');row('Micrófono',d.permiso_microphone==='granted'?'permitido':d.permiso_microphone==='denied'?'bloqueado':'por pedir',d.permiso_microphone==='granted'?100:25,w)}
  if(d.permiso_geolocation)row('Ubicación',d.permiso_geolocation==='granted'?'permitida':d.permiso_geolocation==='denied'?'bloqueada':'por pedir',d.permiso_geolocation==='granted'?100:25);
- row('Voces instaladas',String(d.voces),Math.min(100,d.voces*5));
+ {const w=d.voces===0;if(w)warns.push('sin voces de síntesis');row('Voces instaladas',String(d.voces),Math.min(100,d.voces*5),w,{n:d.voces,suf:''})}
  {const w=!d.clave_ia;if(w)warns.push('falta la clave de IA');row('Inteligencia artificial',d.clave_ia?('conectada · '+d.modelo):'sin clave',d.clave_ia?100:3,w)}
  row('Modo',d.modo);
  row('Notas · temporizadores · pendientes',d.notas+' · '+d.temporizadores+' · '+d.pendientes);
- const s=$('dgs');s.className=warns.length?'w':'';s.textContent=warns.length?('⚠ Atención: '+warns.join(', ')):'✔ Todos los sistemas operativos';
- $('diag').style.display='block';
+ s.className='';s.textContent='Analizando sistemas...';
+ box.className='';$('dclose').className='';
+ void box.offsetWidth;
+ box.classList.add('on');
+ dgT.push(setTimeout(()=>box.classList.add('an'),400));
+ const rs=[...p.children];
+ rs.forEach((r,i)=>dgT.push(setTimeout(()=>{
+  r.classList.add('in');
+  const b=r.querySelector('.bar i');if(b)b.style.width=b.dataset.w+'%';
+  const v=r.querySelector('b');if(v&&v.dataset.cnt)countUp(v,JSON.parse(v.dataset.cnt),900);
+ },900+i*220)));
+ const end=900+rs.length*220+900;
+ dgT.push(setTimeout(()=>{
+  box.classList.remove('an');box.classList.toggle('ok',!warns.length);
+  s.className=(warns.length?'w ':'')+'pop';
+  s.textContent=warns.length?('⚠ Atención: '+warns.join(', ')):'✔ Todos los sistemas operativos';
+ },end));
+ dgT.push(setTimeout(()=>$('dclose').classList.add('in'),end+400));
+}
+
+function openLightbox(it){
+ const im=$('lbimg');
+ im.onerror=()=>{if(it.thumbnail&&im.src!==it.thumbnail)im.src=it.thumbnail};
+ im.src=it.url||it.thumbnail;
+ $('lbcap').textContent=[it.title,it.creator?('© '+it.creator):'',it.license?('CC '+String(it.license).toUpperCase()+(it.license_version?' '+it.license_version:'')):''].filter(Boolean).join(' · ');
+ $('lbsrc').href=it.foreign_landing_url||it.url||'#';
+ $('lbsave').onclick=async()=>{try{const b=await (await fetch(it.url)).blob();const l=document.createElement('a');l.href=URL.createObjectURL(b);l.download='jarvis-foto.jpg';l.click()}catch(e){window.open(it.url||it.thumbnail,'_blank')}};
+ $('lb').style.display='flex';
+}
+function addImageResults(items,q,product){
+ hideTyping();
+ const d=document.createElement('div');d.className='msg jarvis gen';
+ if(items.length){
+  const g=document.createElement('div');g.className='igrid';
+  items.forEach(it=>{
+   const b=document.createElement('button');b.className='th';b.setAttribute('aria-label',it.title||'Imagen');
+   const im=document.createElement('img');im.loading='lazy';im.alt=it.title||q;im.src=it.thumbnail||it.url;
+   im.onerror=()=>b.remove();
+   b.appendChild(im);b.onclick=()=>openLightbox(it);g.appendChild(b);
+  });
+  d.appendChild(g);
+  const n=document.createElement('div');n.className='note';n.textContent='Fotos con licencia abierta (Openverse). Toque una para verla grande.';d.appendChild(n);
+ }else d.appendChild(document.createTextNode('No encontré fotos con licencia abierta para eso. '));
+ const row=document.createElement('div');row.className='btnrow';
+ const mk=(t,h)=>{const l=document.createElement('a');l.className='lnk';l.textContent=t;l.href=h;l.target='_blank';l.rel='noopener';row.appendChild(l)};
+ mk('🔎 Ver en Google Imágenes','https://www.google.com/search?tbm=isch&q='+encodeURIComponent(q));
+ if(product)mk('🛒 Ver en Google Shopping','https://www.google.com/search?tbm=shop&q='+encodeURIComponent(q));
+ d.appendChild(row);log.appendChild(d);log.scrollTop=log.scrollHeight;
 }
 
 async function runTool(name,a){
@@ -402,6 +466,16 @@ async function runTool(name,a){
     const res=await groundedSearch(String(a.query||'')+'\nResponde con datos actuales, breve y preciso, en texto plano, en el idioma con código '+lang+'.');
     pendingExtras.push(()=>showSources(res,''));
     return {resultado:res.text,fuentes:res.sources.map(s=>s.title)};
+   }
+   case 'search_images':{
+    const qEn=String(a.query_en||a.query_user||'').trim(),qUser=String(a.query_user||qEn).trim();
+    let items=[];
+    try{
+     const r=await fetch('https://api.openverse.org/v1/images/?page_size=9&mature=false&q='+encodeURIComponent(qEn));
+     if(r.ok){const j=await r.json();items=(j.results||[]).filter(x=>x.thumbnail||x.url).slice(0,9)}
+    }catch(e){}
+    pendingExtras.push(()=>addImageResults(items,qUser,!!a.is_product));
+    return {encontradas:items.length,nota:'Se mostrarán miniaturas de fotos con licencia abierta en el chat, y un botón de Google Imágenes. No describas imágenes que no has visto; si hay pocas o ninguna, dilo y sugiere el botón de Google.'};
    }
    case 'system_diagnostic':{const d=await collectDiag();showDiag(d);return d}
    case 'photo_assist':{
@@ -492,7 +566,7 @@ function buildSystem(){
  +MODES[mode()].p+' Trata al usuario como "'+title()+'"'+who+'. Sé eficiente, directo y analítico. Si el usuario pide algo imprudente, adviértele con calma antes de ayudar. '
  +'Fecha y hora actuales del usuario: '+now+'. '
  +(facts.length?'Datos que el usuario te pidió recordar: '+facts.join('; ')+'. ':'')
- +'Dispones de herramientas: úsalas cuando el usuario pida el clima, temporizadores o recordatorios, notas, que recuerdes o olvides datos, música o videos de YouTube o Spotify, controlar el reproductor de archivos, tomar una foto, abrir la galería o elegir archivos, generar una imagen, buscar opciones para comprar algo, buscar información actual en la web, o cambiar tu modo de personalidad; también para el resumen del día (morning_briefing) cuando diga buenos días o pida su resumen, el modo traductor, las listas de compras y tareas, guardar contactos, preparar mensajes de WhatsApp, SMS o correo, y abrir rutas o lugares en Maps; también el diagnóstico de sistemas (system_diagnostic) cuando pregunte por el estado de tus sistemas, traducir o identificar con la cámara (photo_assist), y noticias o deportes (get_news, get_sports), indicando siempre la fecha de la información, con tono neutral en temas políticos y resumida en pocas frases habladas. Nunca inventes datos del clima. Si falta el número de un contacto o su código de país, pídelo antes de preparar el mensaje. Para compras usa find_products y resume las mejores opciones con nombre, precio aproximado y por qué convienen, aclarando que los precios son aproximados y varían según la tienda y el país. Al generar imágenes, escribe la descripción en inglés y no describas el resultado antes de verlo. Tras usar una herramienta, confirma brevemente en el idioma del usuario. Si el usuario envía una foto, descríbela o respóndele sobre ella. '
+ +'Dispones de herramientas: úsalas cuando el usuario pida el clima, temporizadores o recordatorios, notas, que recuerdes o olvides datos, música o videos de YouTube o Spotify, controlar el reproductor de archivos, tomar una foto, abrir la galería o elegir archivos, generar o crear una imagen nueva, buscar fotos o imágenes que ya existen (search_images, con términos en inglés), buscar opciones para comprar algo, buscar información actual en la web, o cambiar tu modo de personalidad; también para el resumen del día (morning_briefing) cuando diga buenos días o pida su resumen, el modo traductor, las listas de compras y tareas, guardar contactos, preparar mensajes de WhatsApp, SMS o correo, y abrir rutas o lugares en Maps; también el diagnóstico de sistemas (system_diagnostic) cuando pregunte por el estado de tus sistemas, traducir o identificar con la cámara (photo_assist), y noticias o deportes (get_news, get_sports), indicando siempre la fecha de la información, con tono neutral en temas políticos y resumida en pocas frases habladas. Nunca inventes datos del clima. Si falta el número de un contacto o su código de país, pídelo antes de preparar el mensaje. Para compras usa find_products y resume las mejores opciones con nombre, precio aproximado y por qué convienen, aclarando que los precios son aproximados y varían según la tienda y el país. Al generar imágenes, escribe la descripción en inglés y no describas el resultado antes de verlo. Tras usar una herramienta, confirma brevemente en el idioma del usuario. Si el usuario envía una foto, descríbela o respóndele sobre ella. '
  +'Por defecto responde breve, de dos o tres frases, pensadas para ser habladas en voz alta. Si el usuario pide información extensa (una explicación, un resumen, una historia, pasos o una lista), da la respuesta completa y detallada, en párrafos cortos separados por una línea en blanco. Nunca uses markdown, asteriscos, viñetas ni emojis. IMPORTANTE: responde siempre en el mismo idioma en que el usuario te hable.';
 }
 
@@ -663,7 +737,9 @@ $('idb').onclick=()=>{photoIntent={type:'identify'};$('cam').click()};
 function quick(label,text){paused=false;viaVoice=true;textOnly=false;awake=true;add('user',label);ask(text)}
 $('sysb').onclick=()=>quick('🛰 Estado de sistemas','Jarvis, estado de sistemas.');
 $('newsb').onclick=()=>quick('📰 Noticias de hoy','Dame las noticias principales de hoy.');
-$('dclose').onclick=()=>{$('diag').style.display='none'};
+$('dclose').onclick=closeDiag;
+$('lbx').onclick=()=>{$('lb').style.display='none';$('lbimg').removeAttribute('src')};
+$('lb').onclick=e=>{if(e.target===$('lb'))$('lbx').onclick()};
 $('musb').onclick=()=>$('fil').click();
 $('cam').onchange=$('gal').onchange=async e=>{
  const f=e.target.files[0];e.target.value='';if(!f)return;
