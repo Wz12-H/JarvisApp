@@ -1,8 +1,8 @@
-const CACHE='jarvis-v2';
+const CACHE='jarvis-v3';
 const FILES=['./','./index.html','./app.js','./manifest.json','./icon.svg'];
 
 self.addEventListener('install',e=>{
- e.waitUntil(caches.open(CACHE).then(c=>c.addAll(FILES)));
+ e.waitUntil(caches.open(CACHE).then(c=>c.addAll(FILES.map(f=>new Request(f,{cache:'reload'})))).catch(()=>{}));
  self.skipWaiting();
 });
 
@@ -11,15 +11,15 @@ self.addEventListener('activate',e=>{
  self.clients.claim();
 });
 
-// Red primero: así las actualizaciones llegan solas. Sin conexión, usa la copia guardada.
+// Siempre pide la versión más nueva a la red (sin usar la copia del navegador).
+// Sin conexión, usa la última copia guardada.
 self.addEventListener('fetch',e=>{
  if(e.request.method!=='GET')return;
  if(new URL(e.request.url).origin!==location.origin)return;
  e.respondWith(
-  fetch(e.request).then(res=>{
-   const copy=res.clone();
-   caches.open(CACHE).then(c=>c.put(e.request,copy));
+  fetch(e.request,{cache:'no-store'}).then(res=>{
+   if(res&&res.ok){const copy=res.clone();caches.open(CACHE).then(c=>c.put(e.request,copy)).catch(()=>{})}
    return res;
-  }).catch(()=>caches.match(e.request))
+  }).catch(()=>caches.match(e.request,{ignoreSearch:true}))
  );
 });
